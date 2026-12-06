@@ -1,4 +1,4 @@
-const C='lf-v10';
+const C='lf-v11';
 const F=['./','index.html','style.css','jsQR.js','qrcode.js','core.js','app.js','manifest.json','icon-192.png','icon-512.png','icon-maskable-512.png','apple-touch-icon.png','favicon-32.png','favicon-16.png'];
 
 self.addEventListener('install',e=>{

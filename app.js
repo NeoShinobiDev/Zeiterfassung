@@ -115,6 +115,7 @@ function updateOnlinePill(){
   document.querySelectorAll('[data-online-pill]').forEach(el=>{
     el.textContent=navigator.onLine?'Online':'Offline';
     el.className='pill '+(navigator.onLine?'ok':'warn');
+    el.title='Internetverbindung des Browsers. Die App funktioniert auch offline.';
   });
 }
 window.addEventListener('online', updateOnlinePill);
@@ -181,10 +182,10 @@ function chartSVG(R){
 
 function topbar(){
   const mode = document.documentElement.getAttribute('data-theme')==='mocha' ? 'mocha' : 'light';
-  const label = mode==='mocha' ? '☀️ Hell' : '☕ Warm';
+  const label = mode==='mocha' ? '☀️ Warm' : '🌙 Dunkel';
   const who = (AUTH && AUTH.username) ? esc(AUTH.username) : '';
   const online=navigator.onLine;
-  return `<div class="topbar"><div class="brand"><div class="brand-mark">☕</div><div><div class="brand-name">Stunden & Urlaub</div>${who?`<div class="small" style="margin-top:2px">Angemeldet: ${who}</div>`:''}</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><span class="pill ${online?'ok':'warn'}" data-online-pill>${online?'Online':'Offline'}</span><button class="theme-btn" onclick="toggleTheme()" aria-label="Design wechseln">${label}</button>${AUTH?`<button class="theme-btn" onclick="go('account')" aria-label="Konto und Geräte">Konto & Geräte</button>`:''}</div></div>`;
+  return `<div class="topbar"><div class="brand"><div class="brand-mark">☕</div><div><div class="brand-name">Stunden & Urlaub</div>${who?`<div class="small" style="margin-top:2px">Angemeldet: ${who}</div>`:''}</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><span class="pill ${online?'ok':'warn'}" data-online-pill title="Internetverbindung des Browsers. Die App funktioniert auch offline.">${online?'Online':'Offline'}</span><button class="theme-btn" onclick="toggleTheme()" aria-label="Design wechseln">${label}</button>${AUTH?`<button class="theme-btn" onclick="go('account')" aria-label="Konto und Geräte">Konto & Geräte</button>`:''}</div></div>`;
 }
 
 function setting(key){ return !!(S.settings && S.settings[key]); }
@@ -360,7 +361,7 @@ function draw(){
         <div class="card stat">
           <div class="stat-label"><span class="icon-badge">🌸</span>Resturlaub</div>
           <div class="stat-value">${vl.leftTotal} Tage</div>
-          <div class="stat-note">${vl.knownSplit?`Jahr ${vl.leftJ} · Zusatz ${vl.leftZ}`:`Aufteilung noch offen (${vl.legacy} Tage Startwert)`}</div>
+          <div class="stat-note">${vl.knownSplit?`Jahr ${vl.leftJ} · Zusatz ${vl.leftZ}`:(vl.legacy>0?`Aufteilung offen (${vl.legacy} Tage Startwert)`:'Aufteilung noch nicht bestätigt')}</div>
           <div class="vac-bar" aria-hidden="true"><div class="vac-bar-fill" style="width:${usedPct}%"></div></div>
           <div class="small" style="margin-top:8px">${usedTotal} von ${vl.total} Tagen genommen</div>
         </div>
@@ -424,7 +425,7 @@ function draw(){
           <div class="field"><label>Beginn</label><input id=s type=time value="${esc(e.start)}" onchange=ap()></div>
           <div class="field"><label>Ende</label><input id=e type=time value="${esc(e.end)}" onchange=ap()></div>
         </div>
-        <div class="field"><label>Pause (Minuten)</label><input id=p type=number min=0 step=1 value="${+e.pause||0}" oninput=sh()></div>
+        <div class="field"><label>Pause (Minuten)</label><input id=p type=number min=0 step=1 value="${+e.pause||0}" oninput=sh()><div class="helper">Die App schätzt die Pause automatisch. Du kannst sie hier überschreiben.</div></div>
         <div class="field"><label>Notiz (optional)</label><input id=n value="${esc(e.note||'')}" placeholder="z. B. kurzer Tag"></div>
         <div class="preview"><div class="preview-label">Gearbeitet</div><div class="preview-value" id=pv></div></div>
         <div id=dayWarn></div>
@@ -478,7 +479,7 @@ function draw(){
           const tone=x.ok?(x.diff<0?'neg':'pos'):'';
           return `<div class="card soft" style="padding:14px">
           <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
-            <div style="font-weight:700">${monthName(x.m)} ${S.incomplete[x.m]?'<span class="pill warn" style="margin-left:6px">unvollständig</span>':''}</div>
+            <div style="font-weight:700">${monthLong(x.m)} ${S.incomplete[x.m]?'<span class="pill warn" style="margin-left:6px">unvollständig</span>':''}</div>
             <div class="${cl(x.diff)}" style="font-weight:700;font-size:20px">${x.ok?sg(x.diff):(x.so==null?'Soll offen':'⚠ offen')}</div>
           </div>
           <div class="small" style="margin-top:6px">Soll ${x.so==null?'–':fmt(x.so)} · Ist ${fmt(x.i)} · Saldo ${sg(x.saldo)}</div>
@@ -504,7 +505,7 @@ function draw(){
         <div class="notice ${vlv.knownSplit?'':'warn'}">
           <div class="notice-title">Resturlaub gesamt: ${vlv.leftTotal} Tage</div>
           <div>Von ${vlv.total} Tagen insgesamt sind ${vlv.takenTotal} genommen.</div>
-          ${!vlv.knownSplit?'<div style="margin-top:8px;font-weight:700">Aufteilung der 7 genommenen Tage offen. Die getrennte Rechnung (Jahr/Zusatz) ist vorläufig, bis die Aufteilung eingetragen ist.</div>':''}
+          ${!vlv.knownSplit?`<div style="margin-top:8px;font-weight:700">${vlv.legacy>0?`Aufteilung der ${vlv.legacy} bereits genommenen Tage aus der Zeit vor dieser App offen.`:'Die Aufteilung in Jahres- und Zusatzurlaub ist noch nicht bestätigt.'} Die getrennte Rechnung (Jahr/Zusatz) ist vorläufig, bis die Aufteilung eingetragen ist.</div>`:''}
         </div>
         <div class="stats" style="margin-top:14px">
           <div class="card soft stat">
@@ -529,7 +530,7 @@ function draw(){
           <div class="field"><label>Startwert Jahresurlaub genommen</label><input type="number" min="0" step="1" value="${S.vac.baseJahr==null?'':S.vac.baseJahr}" placeholder="noch offen" onchange="setVacBase('jahr',this.value)"></div>
           <div class="field"><label>Startwert Zusatzurlaub genommen</label><input type="number" min="0" step="1" value="${S.vac.baseZusatz==null?'':S.vac.baseZusatz}" placeholder="noch offen" onchange="setVacBase('zusatz',this.value)"></div>
         </div>
-        <div class="helper">Wenn du die Aufteilung weißt, trag sie hier ein (z. B. 7 und 0). Dann stimmt die getrennte Rechnung.</div>
+        <div class="helper">Wenn du die Aufteilung weißt, trag sie hier ein (z. B. 7 und 0). Wenn du vor dieser App noch keinen Urlaub genommen hast, trage 0 und 0 ein. Dann stimmt die getrennte Rechnung.</div>
       </div>
 
       <div class="card"><h3>${editing?'Urlaubseintrag bearbeiten':'Urlaubstag eintragen'}</h3>
@@ -724,7 +725,7 @@ function draw(){
         <div class="notice" style="margin-top:14px">Hinweis: Auf iPhone/iPad können Web-Apps Erinnerungen nicht zuverlässig als Hintergrund-Wecker auslösen. Die App zeigt fällige Erinnerungen beim Öffnen an.</div>
       </div>
       <div class="card"><div class="section-title">Darstellung</div>
-        <div class="row-top"><div><div class="row-title">Farben</div><div class="row-meta">Warm ist der Standard. Hell ist ruhiger und kontrastreicher.</div></div><button class="secondary small-btn" style="width:auto" onclick="toggleTheme()">${document.documentElement.getAttribute('data-theme')==='mocha'?'☀️ Auf Hell wechseln':'☕ Auf Warm wechseln'}</button></div>
+        <div class="row-top"><div><div class="row-title">Farben</div><div class="row-meta">Warm ist der Standard. Dunkel (Mokka) ist ruhiger für abends.</div></div><button class="secondary small-btn" style="width:auto" onclick="toggleTheme()">${document.documentElement.getAttribute('data-theme')==='mocha'?'☀️ Auf Warm wechseln':'🌙 Auf Dunkel wechseln'}</button></div>
       </div>
       <div class="card"><div class="row-top"><div><div class="row-title">Konto & Geräte</div><div class="row-meta">Anmeldung, zweites Gerät verbinden und Daten abgleichen.</div></div><button class="secondary small-btn" style="width:auto" onclick="go('account')">Öffnen</button></div></div>
     </div>`;
@@ -761,7 +762,7 @@ function draw(){
         <div class="small">Gib ihm einen Namen, den du wiedererkennst (z. B. „iPad Mama“).</div>
         <div class="field" style="margin-top:10px"><label>Name dieses Geräts</label><input id=devName value="${esc(dev?.name||deviceGuessName())}"></div>
         <div class="form-actions" style="margin-top:8px"><button class="secondary" onclick="saveDeviceName()">Namen speichern</button></div>
-        <div class="row-meta" style="margin-top:12px">Status: <span class="pill ok">Bereit</span> <span class="pill ${navigator.onLine?'ok':'warn'}" data-online-pill>${navigator.onLine?'Online':'Offline'}</span> · Letzter Abgleich: ${esc(lastSync)}</div>
+        <div class="row-meta" style="margin-top:12px">Zustand: <span class="pill ok">Eingerichtet</span> <span class="pill ${navigator.onLine?'ok':'warn'}" data-online-pill title="Internetverbindung des Browsers. Die App funktioniert auch offline.">${navigator.onLine?'Online':'Offline'}</span> · Letzter Abgleich: ${esc(lastSync)}</div>
         <details class="details"><summary>Technische Details</summary>
           <div class="small mono" style="margin-top:8px">Geräte-ID: ${esc(dev?.id||'')}</div>
           ${dev?.fingerprint?`<div class="small mono" style="margin-top:4px">Schlüssel-Fingerabdruck: ${esc(dev.fingerprint)}</div>`:''}
@@ -832,7 +833,7 @@ function draw(){
           </div>`;
         }).join('')}</div>`:`<div class="notice"><div class="notice-title">Noch kein zweites Gerät verbunden.</div><div class="small" style="margin-top:4px">Erzeuge oben einen Verbindungscode und scanne ihn auf dem anderen Gerät.</div></div>`}
         <details class="details" style="margin-top:12px"><summary>Was die Status bedeuten</summary>
-          <div class="small" style="margin-top:8px"><strong>Gekoppelt:</strong> Die Geräte kennen sich und dürfen Daten austauschen. <strong>Erreichbar:</strong> Das Gerät war in den letzten 10 Minuten beim WLAN-Helfer (Paket abgelegt oder abgeholt). <strong>Abgleich:</strong> Die Daten wurden tatsächlich zusammengeführt. Eine Kopplung allein bedeutet nicht, dass gerade eine Verbindung besteht – ohne geöffnete App gibt es keinen Live-Kontakt.</div>
+          <div class="small" style="margin-top:8px"><strong>Gekoppelt:</strong> Die Geräte kennen sich und dürfen Daten austauschen. <strong>Erreichbar:</strong> Das Gerät war in den letzten 10 Minuten beim WLAN-Helfer (Paket abgelegt oder abgeholt). <strong>Abgleich:</strong> Die Daten wurden tatsächlich zusammengeführt. Eine Kopplung allein bedeutet nicht, dass gerade eine Verbindung besteht – ohne geöffnete App gibt es keinen Live-Kontakt. <strong>Online/Offline</strong> zeigt nur die Internetverbindung des Browsers; die App und der Abgleich per Datei funktionieren auch offline.</div>
         </details>
       </div>
     </div>`;
@@ -855,6 +856,16 @@ function draw(){
         <input type=file accept=".json,application/json" onchange="im(this)">
       </div>
     </div>`;
+  }
+
+  if(V!=='home'){
+    const page=a.querySelector('.page');
+    if(page && !page.querySelector('.page-footer')){
+      const f=document.createElement('div');
+      f.className='page-footer';
+      f.innerHTML='<button class="secondary back-btn" onclick="go(\'home\')">← Zur Startseite</button>';
+      page.appendChild(f);
+    }
   }
 }
 
@@ -1014,7 +1025,7 @@ function dl(name, text, mime){
   setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
 }
 function ex(kind){
-  if(kind==='json'){ dl('stunden-backup.json', JSON.stringify(S,null,2), 'application/json'); markBackupNow(); toast('Sicherung gespeichert'); }
+  if(kind==='json'){ dl('stunden-backup.json', JSON.stringify(S,null,2), 'application/json'); markBackupNow(); if(V==='bak') draw(); toast('Sicherung gespeichert'); }
   else { dl('stunden-export.csv', toCSV(S), 'text/csv;charset=utf-8'); toast('CSV-Export gespeichert'); }
 }
 

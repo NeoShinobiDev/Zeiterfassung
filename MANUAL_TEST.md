@@ -39,7 +39,7 @@ Diese Checkliste ist für manuelle Prüfungen auf den Zielplattformen gedacht.
 - [ ] Notizen bleiben erhalten.
 - [ ] Erinnerungen bleiben erhalten.
 - [ ] Einstellungen (Kalender/Notizen/Erinnerungen an/aus) bleiben erhalten.
-- [ ] Theme (hell/Mokka) bleibt erhalten.
+- [ ] Theme (Warm/Mokka) bleibt erhalten.
 - [ ] Nach Reload sind alle Daten unverändert da.
 - [ ] Logout löscht **nicht** die App-Daten.
 
@@ -86,7 +86,7 @@ Diese Checkliste ist für manuelle Prüfungen auf den Zielplattformen gedacht.
 - [ ] iPhone: lesbar, keine überlappenden Buttons, Touch-Ziele bedienbar.
 - [ ] iPad: Layout nutzt Fläche sinnvoll, keine abgeschnittenen Inhalte.
 - [ ] Desktop: Inhalte lesbar, Navigation klar.
-- [ ] Hell/Mokka-Theme umschaltbar und konsistent.
+- [ ] Warm-/Mokka-Theme umschaltbar und konsistent.
 - [ ] Keine blockierenden Fehlerdialoge/Abstürze bei normaler Bedienung.
 
 ## 8. Geräte-Kopplung (QR/Code)
@@ -145,7 +145,7 @@ Diese Checkliste ist für manuelle Prüfungen auf den Zielplattformen gedacht.
 - [ ] Touch-Ziele sind mindestens 48 px hoch.
 - [ ] Keine rein dekorativen Buttons ohne Funktion.
 - [ ] Statusanzeigen sind ehrlich: „gekoppelt“ ≠ „erreichbar“ ≠ „abgeglichen“.
-- [ ] Hell/Warm-Design ist auf allen Seiten konsistent.
+- [ ] Warm-/Mokka-Design ist auf allen Seiten konsistent.
 
 ## 12. Bekannte / bewusst nicht getestete Punkte
 

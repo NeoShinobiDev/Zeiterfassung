@@ -18,7 +18,7 @@ Alles bleibt auf den eigenen Geräten: **keine Cloud, kein externer Server, kein
 - Lokale Speicherung in IndexedDB
 - JSON-Sicherung/Wiederherstellung und CSV-Export
 - PWA/Offline-Betrieb (Service Worker + Manifest) inklusive Offline-Start
-- Warmes und helles Design
+- Warmes Standarddesign und dunkles Mokka-Design
 - Geräteverwaltung: dieses Gerät plus gekoppelte Geräte, Umbenennen/Entfernen
 - Einmalige Kopplung per **QR-Code oder Code-Text** (signiert, 15 Minuten gültig, ohne Passwörter oder private Schlüssel im Code)
 - **Verschlüsselter und signierter Abgleich per Datei**: bidirektional, Tombstones für Löschungen, neuere Änderung gewinnt, Konfliktkopie bei gleichem Zeitstempel
@@ -175,7 +175,7 @@ Details, HTTPS-Betrieb, Grenzen und Protokoll: [`sync-helper/README.md`](sync-he
 - Toast-Rückmeldungen nach dem Speichern/Löschen, ohne den Bildschirm zu blockieren.
 - Aufklappbare Hilfe und technische Details, damit die Oberfläche für den Alltag ruhig bleibt.
 - „Zur Startseite“ am Ende langer Seiten.
-- Hell-/Warm-Design, auch unter *Ansicht & Funktionen* umschaltbar.
+- Warm-/Mokka-Design (hell/dunkel), auch unter *Ansicht & Funktionen* umschaltbar.
 - Leere Zustände erklären den nächsten Schritt; Fehlermeldungen nennen eine konkrete Handlung.
 
 ---

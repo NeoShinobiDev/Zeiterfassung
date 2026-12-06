@@ -449,6 +449,26 @@ ok('PWA: keine externen Laufzeit-Abhängigkeiten in HTML/SW', ()=>{
   a.ok(!/importScripts\(\s*['"]https?:/i.test(sw));
 });
 
+ok('Merge verliert keine öffentlichen Geräteschlüssel', ()=>{
+  const local=c.defaults();
+  local.devices=[{id:'peer1',name:'Alt',type:'Tablet',os:'iOS',trusted:false}];
+  const remote=c.migrate(JSON.parse(JSON.stringify(local)));
+  remote.devices=[{id:'peer1',name:'iPad',type:'Tablet',os:'iOS',trusted:true,identityKey:{kty:'EC',crv:'P-256'},ecdhKey:{kty:'EC',crv:'P-256'},fingerprint:'ABCDEF',pairedAt:'2026-01-01T00:00:00.000Z',pairedVia:'offer'}];
+  const merged=c.mergeStates(local,remote).state;
+  const d=merged.devices.find(x=>x.id==='peer1');
+  a.equal(d.trusted,true);
+  a.equal(d.identityKey.crv,'P-256');
+  a.equal(d.ecdhKey.kty,'EC');
+  a.equal(d.fingerprint,'ABCDEF');
+  a.equal(d.pairedVia,'offer');
+  // Reverse direction: remote copy without keys must not erase local keys.
+  const merged2=c.mergeStates(remote,local).state;
+  const d2=merged2.devices.find(x=>x.id==='peer1');
+  a.equal(d2.trusted,true);
+  a.equal(d2.identityKey.crv,'P-256');
+  a.equal(d2.ecdhKey.kty,'EC');
+});
+
 ok('Passwort-Hash und Login-Prüfung (lokal)', async ()=>{
   // Node 26 hat WebCrypto global; Test überspringt sauber, falls nicht vorhanden
   if(typeof crypto==='undefined' || !crypto.subtle || typeof btoa==='undefined'){
