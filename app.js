@@ -1,4 +1,4 @@
-let S,V='home',editDayId=null,editVacId=null,monthPick=null;
+let S,V='home',editDayId=null,editVacId=null,monthPick=null,calMonth=null,calSel=null,editNoteId=null,editRemId=null;
 const $=id=>document.getElementById(id);
 
 const db=()=>new Promise((r,j)=>{const q=indexedDB.open('lf',1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});
@@ -47,6 +47,11 @@ function greet(){
 }
 function monthName(mm){const [y,mo]=mm.split('-'); return `${mo}/${y.slice(2)}`;}
 function monthLong(mm){const [y,mo]=mm.split('-'); const names=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember']; return `${names[+mo-1]} ${y}`;}
+function isoToday(){return new Date().toISOString().slice(0,10);}
+function monthKey(d){return (d||isoToday()).slice(0,7);}
+function addMonths(ym,delta){let [y,m]=ym.split('-').map(Number); m+=delta; while(m<1){m+=12;y--;} while(m>12){m-=12;y++;} return `${y}-${String(m).padStart(2,'0')}`;}
+function fmtDateLong(iso){ if(!iso) return ''; const d=new Date(iso+'T12:00'); const days=['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag']; return `${days[d.getDay()]}, ${de(iso)}`; }
+function escAttr(s){return esc(s).replace(/"/g,'&quot;');}
 
 function ringSVG(r){
   const so=r.so||0, ist=Math.max(0,r.i||0);
@@ -148,13 +153,17 @@ function draw(){
         <div class="section-title" style="margin:4px 4px 10px">Was möchtest du tun?</div>
         <div class="tiles">
           <button class="tile primary" onclick="editDayId=null;go('day')"><div class="tile-icon">☀️</div><div>Arbeitstag<br>eintragen</div><div class="tile-sub">Beginn, Ende, Pause</div></button>
+          <button class="tile" onclick="openCal()"><div class="tile-icon">🗓️</div><div>Kalender</div><div class="tile-sub">Alles auf einen Blick</div></button>
           <button class="tile" onclick="go('month')"><div class="tile-icon">📅</div><div>Monats-<br>übersicht</div><div class="tile-sub">Tage ansehen</div></button>
           <button class="tile" onclick="go('year')"><div class="tile-icon">🌿</div><div>Jahres-<br>übersicht</div><div class="tile-sub">Alle Monate</div></button>
           <button class="tile" onclick="go('vac')"><div class="tile-icon">🌸</div><div>Urlaub</div><div class="tile-sub">Tage & Rest</div></button>
           <button class="tile" onclick="go('clo')"><div class="tile-icon">🏠</div><div>Schließtage</div><div class="tile-sub">Studio zu</div></button>
+          <button class="tile" onclick="editRemId=null;go('rem')"><div class="tile-icon">⏰</div><div>Erinnerungen</div><div class="tile-sub">Kleine Merkhilfen</div></button>
+          <button class="tile" onclick="editNoteId=null;go('notes')"><div class="tile-icon">📝</div><div>Notizen</div><div class="tile-sub">Gedanken festhalten</div></button>
           <button class="tile" onclick="go('bak')"><div class="tile-icon">💾</div><div>Daten-<br>sicherung</div><div class="tile-sub">Backup & Export</div></button>
         </div>
       </div>
+      ${(()=>{const today=isoToday(); const due=(S.reminders||[]).filter(r=>!r.done && r.date && r.date<=today).sort((a,b)=>a.date.localeCompare(b.date)|| (a.time||'').localeCompare(b.time||'')); if(!due.length) return ''; const r=due[0]; const more=due.length-1; return `<div class="card soft" style="border-color:#F0DFA8"><div style="font-weight:700">⏰ Kleine Erinnerung</div><div class="small" style="margin-top:4px">${esc(de(r.date))}${r.time?` · ${esc(r.time)} Uhr`:''} · ${esc(r.title||'Erinnerung')}${more>0?` <span style="color:var(--muted)">(+${more} weitere)</span>`:''}</div><div style="margin-top:10px"><button class="secondary small-btn" style="width:auto" onclick="go('rem')">Ansehen</button></div></div>`; })()}
       <div class="footer-note">Alles bleibt auf diesem Gerät. 💛</div>
     </div>`;
   }
@@ -328,6 +337,118 @@ function draw(){
     </div>`;
   }
 
+  if(V=='cal'){
+    const cm = calMonth || monthKey(calSel||isoToday());
+    calMonth = cm;
+    const dots = monthDots(S, cm);
+    const [Y,Mo]=cm.split('-').map(Number);
+    const first = new Date(Y,Mo-1,1);
+    const offset = (first.getDay()+6)%7; // Mon=0
+    const daysIn = new Date(Y,Mo,0).getDate();
+    const cells=[];
+    for(let i=0;i<offset;i++) cells.push('<div class="cal-cell empty"></div>');
+    for(let d=1; d<=daysIn; d++){
+      const iso=`${Y}-${String(Mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+      const types=(dots[iso]||[]);
+      const uniq=[...new Set(types)].slice(0,4);
+      const sel = calSel===iso;
+      const today = iso===isoToday();
+      const marks = uniq.map(t=>`<span class="dot-sm dot-${t}"></span>`).join('');
+      cells.push(`<button class="cal-cell ${sel?'sel':''} ${today?'today':''}" onclick="calSel='${iso}';draw()"><span class="cal-num">${d}</span><span class="cal-dots">${marks}</span></button>`);
+    }
+    const selIso = calSel || isoToday();
+    const evs = eventsForDate(S, selIso);
+    a.innerHTML=`<div class="page">${back}
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px">
+          <button class="secondary icon-btn" aria-label="Vorheriger Monat" onclick="calMonth=addMonths(calMonth,-1);draw()">←</button>
+          <h2 style="margin:0;text-align:center">Kalender<br><span style="font-size:18px;color:var(--muted);font-weight:700">${monthLong(cm)}</span></h2>
+          <button class="secondary icon-btn" aria-label="Nächster Monat" onclick="calMonth=addMonths(calMonth,1);draw()">→</button>
+        </div>
+        <div class="cal-weekdays"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span></div>
+        <div class="cal-grid">${cells.join('')}</div>
+        <div class="chart-legend" style="margin-top:14px">
+          <span class="legend-item"><span class="dot-sm dot-work"></span>Arbeit</span>
+          <span class="legend-item"><span class="dot-sm dot-vac"></span>Urlaub</span>
+          <span class="legend-item"><span class="dot-sm dot-closure"></span>Schließtag</span>
+          <span class="legend-item"><span class="dot-sm dot-note"></span>Notiz</span>
+          <span class="legend-item"><span class="dot-sm dot-rem"></span>Erinnerung</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-bottom:6px">${fmtDateLong(selIso)}</h3>
+        ${evs.length?`<div class="stack">${evs.map(ev=>{
+          if(ev.type==='rem') return `<div class="card soft" style="padding:14px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><div style="font-weight:700">${ev.icon} ${esc(ev.title)}</div>${ev.sub?`<div class="small">${esc(ev.sub)}</div>`:''}</div><div style="display:flex;gap:8px"><button class="secondary small-btn" style="width:auto" onclick="toggleRemDone('${esc(ev.id)}')">${ev.done?'Offen':'Erledigt'}</button></div></div></div>`;
+          return `<div class="card soft" style="padding:14px"><div style="font-weight:700">${ev.icon} ${esc(ev.title)}</div>${ev.sub?`<div class="small" style="margin-top:4px">${esc(ev.sub)}</div>`:''}</div>`;
+        }).join('')}</div>`:`<div class="notice">An diesem Tag ist noch nichts eingetragen.</div>`}
+        <div class="form-actions" style="margin-top:16px">
+          <button onclick="prefillDay('${selIso}')">Arbeitstag eintragen</button>
+          <button class="secondary" onclick="prefillNote('${selIso}')">Notiz hinzufügen</button>
+          <button class="secondary" onclick="prefillRem('${selIso}')">Erinnerung hinzufügen</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if(V=='notes'){
+    const list=(S.notes||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'') || (b.updatedAt||'').localeCompare(a.updatedAt||''));
+    const editing = editNoteId ? S.notes.find(n=>n.id===editNoteId) : null;
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>Notizen</h2>
+        <p class="small" style="margin:6px 0 14px">Kleine Gedanken, Merksätze oder Infos – ganz einfach festhalten.</p>
+        <div class="field"><label>Datum (optional)</label><input id=nd type=date value="${esc(editing?.date||calSel||'')}"></div>
+        <div class="field"><label>Titel</label><input id=nt value="${esc(editing?.title||'')}" placeholder="z. B. Urlaub klären"></div>
+        <div class="field"><label>Notiz</label><textarea id=nb rows="4" style="min-height:110px;resize:vertical" placeholder="Deine Notiz...">${esc(editing?.text||'')}</textarea></div>
+        <div class="form-actions">
+          <button onclick="saveNote()">${editing?'Notiz speichern':'Notiz hinzufügen'}</button>
+          ${editing?'<button class="secondary" onclick="editNoteId=null;draw()">Abbrechen</button>':''}
+        </div>
+      </div>
+      <div class="card"><h3>Alle Notizen</h3>
+        ${list.length?`<div class="stack">${list.map(n=>`<div class="card soft" style="padding:14px">
+          <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+            <div><div style="font-weight:700">${esc(n.title||'Notiz')}</div>${n.date?`<div class="small">${esc(de(n.date))}</div>`:''}${n.text?`<div class="small" style="margin-top:6px;white-space:pre-wrap">${esc(n.text)}</div>`:''}</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="secondary small-btn" style="width:auto" onclick="editNoteId='${esc(n.id)}';draw()">Bearbeiten</button><button class="secondary small-btn" style="width:auto" onclick="delNote('${esc(n.id)}')">Löschen</button></div>
+          </div></div>`).join('')}</div>`:'<div class="notice">Noch keine Notizen. Das ist dein ruhiger Platz dafür.</div>'}
+      </div>
+    </div>`;
+  }
+
+  if(V=='rem'){
+    const list=(S.reminders||[]).slice().sort((a,b)=> (a.done===b.done?0:(a.done?1:-1)) || (a.date||'9999').localeCompare(b.date||'9999') || (a.time||'').localeCompare(b.time||''));
+    const editing = editRemId ? S.reminders.find(r=>r.id===editRemId) : null;
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>Erinnerungen</h2>
+        <p class="small" style="margin:6px 0 14px">Kleine Erinnerungen für dich. Die App zeigt sie hier an (ohne Push-Benachrichtigung, ganz offline).</p>
+        <div class="form-grid">
+          <div class="field"><label>Datum</label><input id=rd type=date value="${esc(editing?.date||calSel||isoToday())}"></div>
+          <div class="field"><label>Uhrzeit (optional)</label><input id=rt type=time value="${esc(editing?.time||'')}"></div>
+        </div>
+        <div class="field"><label>Titel</label><input id=rti value="${esc(editing?.title||'')}" placeholder="z. B. Backup machen"></div>
+        <div class="field"><label>Notiz (optional)</label><input id=rn value="${esc(editing?.note||'')}" placeholder="kleine Details"></div>
+        <div class="form-actions">
+          <button onclick="saveRem()">${editing?'Erinnerung speichern':'Erinnerung hinzufügen'}</button>
+          ${editing?'<button class="secondary" onclick="editRemId=null;draw()">Abbrechen</button>':''}
+        </div>
+      </div>
+      <div class="card"><h3>Deine Erinnerungen</h3>
+        ${list.length?`<div class="stack">${list.map(r=>`<div class="card soft" style="padding:14px;${r.done?'opacity:.72':''}">
+          <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+            <div><div style="font-weight:700">${r.done?'✅':'⏰'} ${esc(r.title||'Erinnerung')}</div>
+              <div class="small">${esc(r.date?de(r.date):'Ohne Datum')}${r.time?` · ${esc(r.time)} Uhr`:''}</div>
+              ${r.note?`<div class="small" style="margin-top:6px">${esc(r.note)}</div>`:''}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
+              <button class="secondary small-btn" style="width:auto" onclick="toggleRemDone('${esc(r.id)}')">${r.done?'Wieder offen':'Erledigt'}</button>
+              <button class="secondary small-btn" style="width:auto" onclick="editRemId='${esc(r.id)}';draw()">Bearbeiten</button>
+              <button class="secondary small-btn" style="width:auto" onclick="delRem('${esc(r.id)}')">Löschen</button>
+            </div>
+          </div></div>`).join('')}</div>`:'<div class="notice">Noch keine Erinnerungen.</div>'}
+      </div>
+    </div>`;
+  }
+
   if(V=='bak'){
     a.innerHTML=`<div class="page">${back}
       <div class="card"><h2>Datensicherung</h2>
@@ -468,6 +589,29 @@ async function delClosure(id){
   S.closures=S.closures.filter(x=>x.id!==id);
   await save(); draw();
 }
+
+// Calendar / notes / reminders
+function openCal(date){ calSel = date || calSel || isoToday(); calMonth = monthKey(calSel); go('cal'); }
+function prefillDay(date){ editDayId=null; go('day'); setTimeout(()=>{ const d=$('d'); if(d&&date){ d.value=date; ap(); } },0); }
+function prefillNote(date){ editNoteId=null; calSel=date||calSel; go('notes'); }
+function prefillRem(date){ editRemId=null; calSel=date||calSel; go('rem'); }
+async function saveNote(){
+  const entry={date:$('nd').value||'', title:$('nt').value.trim(), text:$('nb').value.trim()};
+  if(!entry.title && !entry.text) return alert('Bitte eine kleine Notiz eingeben.');
+  if(editNoteId){ Object.assign(S.notes.find(x=>x.id===editNoteId), entry, {updatedAt:new Date().toISOString()}); editNoteId=null; }
+  else S.notes.push({id:uid(), ...entry, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()});
+  await save(); draw();
+}
+async function delNote(id){ if(!confirm('Diese Notiz wirklich löschen?')) return; S.notes=S.notes.filter(x=>x.id!==id); await save(); draw(); }
+async function saveRem(){
+  const entry={date:$('rd').value||'', time:$('rt').value||'', title:$('rti').value.trim(), note:$('rn').value.trim(), done:!!(editRemId && (S.reminders.find(x=>x.id===editRemId)||{}).done)};
+  if(!entry.title) return alert('Bitte einen kurzen Titel für die Erinnerung eingeben.');
+  if(editRemId){ Object.assign(S.reminders.find(x=>x.id===editRemId), {...entry, updatedAt:new Date().toISOString()}); editRemId=null; }
+  else S.reminders.push({id:uid(), ...entry, done:false, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()});
+  await save(); draw();
+}
+async function delRem(id){ if(!confirm('Diese Erinnerung wirklich löschen?')) return; S.reminders=S.reminders.filter(x=>x.id!==id); await save(); draw(); }
+async function toggleRemDone(id){ const r=S.reminders.find(x=>x.id===id); if(!r) return; r.done=!r.done; r.updatedAt=new Date().toISOString(); await save(); draw(); }
 
 // Backup / export
 function dl(name, text, mime){

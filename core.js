@@ -1,6 +1,6 @@
 // Kernlogik: alles in ganzen Minuten
 const MONTHS=['2026-02','2026-03','2026-04','2026-05','2026-06','2026-07','2026-08','2026-09','2026-10','2026-11','2026-12','2027-01'];
-const SCHEMA=2;
+const SCHEMA=3;
 
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
 const hm=t=>{const[a,b]=(t||'0:0').split(':').map(Number);return (a||0)*60+(b||0)};
@@ -45,7 +45,9 @@ function defaults(){
       genommen2027:null,
       annahmeMonate2027:1,
       notiz:''
-    }
+    },
+    notes:[],
+    reminders:[]
   };
 }
 
@@ -60,75 +62,61 @@ function ensureMeta(s){
 
 function migrate(old){
   if(!old || typeof old!=='object') return defaults();
-  if((old.schema||1) >= 2) return normalize2(old);
   const now=new Date().toISOString();
   const s=JSON.parse(JSON.stringify(old));
   ensureMeta(s);
-  s.schema=2;
-  s.updatedAt=now;
-  s.revision=(+s.revision||0)+1;
+  const fromSchema = +s.schema || 1;
 
-  s.days=(Array.isArray(s.days)?s.days:[]).map(d=>({
-    id:d.id||uid(),
-    date:d.date||'',
-    start:d.start||'',
-    end:d.end||'',
-    pause:+d.pause||0,
-    note:d.note||'',
-    kind:d.kind||'work',
-    updatedAt:d.updatedAt||now
-  }));
+  if(fromSchema < 2){
+    s.schema=2;
+    s.updatedAt=now;
+    s.revision=(+s.revision||0)+1;
 
-  s.closures=(Array.isArray(s.closures)?s.closures:[]).map(c=>{
-    const nach=+c.nach||0;
-    return {
-      id:c.id||uid(),
-      date:c.date||'',
-      ausfall:(c.ausfall==null||c.ausfall==='')?null:+c.ausfall,
-      vor:+c.vor||0,
-      ausgl:(+c.ausgl||0)+nach,
-      note:c.note||'',
-      updatedAt:c.updatedAt||now
+    s.days=(Array.isArray(s.days)?s.days:[]).map(d=>({
+      id:d.id||uid(), date:d.date||'', start:d.start||'', end:d.end||'',
+      pause:+d.pause||0, note:d.note||'', kind:d.kind||'work', updatedAt:d.updatedAt||now
+    }));
+    s.closures=(Array.isArray(s.closures)?s.closures:[]).map(c=>{
+      const nach=+c.nach||0;
+      return { id:c.id||uid(), date:c.date||'', ausfall:(c.ausfall==null||c.ausfall==='')?null:+c.ausfall, vor:+c.vor||0, ausgl:(+c.ausgl||0)+nach, note:c.note||'', updatedAt:c.updatedAt||now };
+    });
+    const v=s.vac&&typeof s.vac==='object'?s.vac:{};
+    const legacyBase = v.baseLegacyTotal!=null ? +v.baseLegacyTotal||0 : (+v.base||0);
+    s.vac={
+      jahr: v.jahr==null?24:+v.jahr,
+      zusatz: v.zusatz==null?6:+v.zusatz,
+      baseJahr: (v.baseJahr===undefined?null:(v.baseJahr==null||v.baseJahr===''?null:+v.baseJahr)),
+      baseZusatz: (v.baseZusatz===undefined?null:(v.baseZusatz==null||v.baseZusatz===''?null:+v.baseZusatz)),
+      baseLegacyTotal: legacyBase,
+      entries:(Array.isArray(v.entries)?v.entries:[]).map(e=>({id:e.id||uid(),date:e.date||'',type:e.type==='zusatz'?'zusatz':'jahr',note:e.note||'',updatedAt:e.updatedAt||now}))
     };
-  });
+    s.exit = (s.exit&&typeof s.exit==='object') ? s.exit : {
+      date:'2027-01-15', anspruch2026:(+s.vac.jahr||0)+(+s.vac.zusatz||0), genommen2026:null, uebertrag2026nach2027:null, anspruch2027:null, genommen2027:null, annahmeMonate2027:1, notiz:''
+    };
+    s.hist=s.hist&&typeof s.hist==='object'?s.hist:{};
+    s.soll=s.soll&&typeof s.soll==='object'?s.soll:{};
+    s.incomplete=s.incomplete&&typeof s.incomplete==='object'?s.incomplete:{};
+  }
 
-  const v=s.vac&&typeof s.vac==='object'?s.vac:{};
-  const legacyBase = v.baseLegacyTotal!=null ? +v.baseLegacyTotal||0 : (+v.base||0);
-  s.vac={
-    jahr: v.jahr==null?24:+v.jahr,
-    zusatz: v.zusatz==null?6:+v.zusatz,
-    baseJahr: (v.baseJahr===undefined?null:(v.baseJahr==null||v.baseJahr===''?null:+v.baseJahr)),
-    baseZusatz: (v.baseZusatz===undefined?null:(v.baseZusatz==null||v.baseZusatz===''?null:+v.baseZusatz)),
-    baseLegacyTotal: legacyBase,
-    entries:(Array.isArray(v.entries)?v.entries:[]).map(e=>({
-      id:e.id||uid(),
-      date:e.date||'',
-      type:e.type==='zusatz'?'zusatz':'jahr',
-      note:e.note||'',
-      updatedAt:e.updatedAt||now
-    }))
-  };
+  if((+s.schema||1) < 3){
+    s.notes=Array.isArray(s.notes)?s.notes:[];
+    s.reminders=Array.isArray(s.reminders)?s.reminders:[];
+    s.schema=3;
+    s.updatedAt=s.updatedAt||now;
+  }
 
-  s.exit = (s.exit&&typeof s.exit==='object') ? s.exit : {
-    date:'2027-01-15',
-    anspruch2026:(+s.vac.jahr||0)+(+s.vac.zusatz||0),
-    genommen2026:null,
-    uebertrag2026nach2027:null,
-    anspruch2027:null,
-    genommen2027:null,
-    annahmeMonate2027:1,
-    notiz:''
-  };
-  s.hist=s.hist&&typeof s.hist==='object'?s.hist:{};
-  s.soll=s.soll&&typeof s.soll==='object'?s.soll:{};
-  s.incomplete=s.incomplete&&typeof s.incomplete==='object'?s.incomplete:{};
-  return normalize2(s);
+  return normalize3(s);
 }
 
 function normalize2(s){
+  // legacy normalizer (kept for migration path)
+  return normalize3(s);
+}
+
+function normalize3(s){
   if(!s || typeof s!=='object') return defaults();
   ensureMeta(s);
-  s.schema=2;
+  s.schema=3;
   s.days=(Array.isArray(s.days)?s.days:[]).map(d=>({
     id:d.id||uid(),
     date:d.date||'',
@@ -161,11 +149,7 @@ function normalize2(s){
     baseZusatz: (v.baseZusatz===undefined||v.baseZusatz===''?null:v.baseZusatz==null?null:+v.baseZusatz),
     baseLegacyTotal: legacyBase,
     entries:(Array.isArray(v.entries)?v.entries:[]).map(e=>({
-      id:e.id||uid(),
-      date:e.date||'',
-      type:e.type==='zusatz'?'zusatz':'jahr',
-      note:e.note||'',
-      updatedAt:e.updatedAt||s.updatedAt
+      id:e.id||uid(), date:e.date||'', type:e.type==='zusatz'?'zusatz':'jahr', note:e.note||'', updatedAt:e.updatedAt||s.updatedAt
     }))
   };
   s.exit = (s.exit&&typeof s.exit==='object') ? {
@@ -177,12 +161,16 @@ function normalize2(s){
     genommen2027:numOrNull(s.exit.genommen2027),
     annahmeMonate2027:s.exit.annahmeMonate2027==null?1:+s.exit.annahmeMonate2027,
     notiz:s.exit.notiz||''
-  } : {
-    date:'2027-01-15',anspruch2026:30,genommen2026:null,uebertrag2026nach2027:null,anspruch2027:null,genommen2027:null,annahmeMonate2027:1,notiz:''
-  };
+  } : {date:'2027-01-15',anspruch2026:30,genommen2026:null,uebertrag2026nach2027:null,anspruch2027:null,genommen2027:null,annahmeMonate2027:1,notiz:''};
   s.soll=s.soll&&typeof s.soll==='object'?s.soll:{};
   s.hist=s.hist&&typeof s.hist==='object'?s.hist:{};
   s.incomplete=s.incomplete&&typeof s.incomplete==='object'?s.incomplete:{};
+  s.notes=(Array.isArray(s.notes)?s.notes:[]).map(n=>({
+    id:n.id||uid(), date:n.date||'', title:n.title||'', text:(n.text||n.note||''), createdAt:n.createdAt||s.updatedAt, updatedAt:n.updatedAt||s.updatedAt
+  }));
+  s.reminders=(Array.isArray(s.reminders)?s.reminders:[]).map(r=>({
+    id:r.id||uid(), date:r.date||'', time:r.time||'', title:r.title||'', note:r.note||'', done:!!r.done, createdAt:r.createdAt||s.updatedAt, updatedAt:r.updatedAt||s.updatedAt
+  }));
   return s;
 }
 
@@ -290,11 +278,42 @@ function toCSV(state){
     const r=closureRemaining(c);
     lines.push([c.date,fmt(r.ausfall),fmt(r.vor),fmt(r.ausgl),fmt(r.rest),c.note||''].map(esc).join(';'));
   }
+  lines.push('');
+  lines.push(['Notiz Datum','Titel','Notiz'].map(esc).join(';'));
+  for(const n of (state.notes||[]).slice().sort((a,b)=>(a.date||'').localeCompare(b.date||''))){
+    lines.push([n.date||'',n.title||'',n.text||''].map(esc).join(';'));
+  }
+  lines.push('');
+  lines.push(['Erinnerung Datum','Uhrzeit','Titel','Notiz','Erledigt'].map(esc).join(';'));
+  for(const r of (state.reminders||[]).slice().sort((a,b)=>(a.date||'').localeCompare(b.date||'') || (a.time||'').localeCompare(b.time||''))){
+    lines.push([r.date||'',r.time||'',r.title||'',r.note||'',r.done?'Ja':'Nein'].map(esc).join(';'));
+  }
   return lines.join('\n');
 }
 
+function eventsForDate(state, date){
+  const ev=[];
+  for(const d of (state.days||[])) if(d.date===date) ev.push({type:'work', icon:'☀️', title:`Arbeit ${d.start||''}–${d.end||''}`, sub:`${fmt(dur(d.start,d.end,d.pause))} Std${d.note?` · ${d.note}`:''}`, sort:d.start||'00:00'});
+  for(const v of (state.vac?.entries||[])) if(v.date===date) ev.push({type:'vac', icon:'🌸', title:v.type==='zusatz'?'Zusatzurlaub':'Jahresurlaub', sub:v.note||'', sort:'00:01'});
+  for(const c of (state.closures||[])) if(c.date===date){ const r=closureRemaining(c); ev.push({type:'closure', icon:'🏠', title:'Schließtag', sub:r.ausfall==null?'Ausfall offen':`Noch nachzuarbeiten ${fmt(r.rest)} Std`, sort:'00:02'}); }
+  for(const n of (state.notes||[])) if(n.date===date) ev.push({type:'note', icon:'📝', title:n.title||'Notiz', sub:n.text||'', sort:'00:03'});
+  for(const r of (state.reminders||[])) if(r.date===date) ev.push({type:'rem', icon:r.done?'✅':'⏰', title:r.title||'Erinnerung', sub:[r.time||'', r.note||''].filter(Boolean).join(' · '), sort:r.time||'99:99', done:!!r.done, id:r.id});
+  return ev.sort((a,b)=>a.sort.localeCompare(b.sort));
+}
+function monthDots(state, month){
+  // returns map day->array of types
+  const map={};
+  const add=(date,type)=>{ if(!date||mOf(date)!==month) return; (map[date]=map[date]||[]).push(type); };
+  for(const d of (state.days||[])) add(d.date,'work');
+  for(const v of (state.vac?.entries||[])) add(v.date,'vac');
+  for(const c of (state.closures||[])) add(c.date,'closure');
+  for(const n of (state.notes||[])) add(n.date,'note');
+  for(const r of (state.reminders||[])) add(r.date, r.done?'remdone':'rem');
+  return map;
+}
+
 if(typeof module!='undefined')module.exports={
-  MONTHS,SCHEMA,uid,hm,dur,autoPause,fmt,fmtSigned,mOf,yOf,H,numOrNull,defaults,migrate,normalize2,
+  MONTHS,SCHEMA,uid,hm,dur,autoPause,fmt,fmtSigned,mOf,yOf,H,numOrNull,defaults,migrate,normalize2,normalize3,
   ist,rows,vacStats,vacLeft,closureRemaining,closureTotals,jan2027Suggestion,exitCalc,
-  validateDayEntry,validateVacEntry,validateClosure,toCSV
+  validateDayEntry,validateVacEntry,validateClosure,toCSV,eventsForDate,monthDots
 };

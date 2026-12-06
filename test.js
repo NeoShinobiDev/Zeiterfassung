@@ -25,7 +25,7 @@ ok('Schema-1-Migration erhält Daten und trennt Urlaub', ()=>{
     vac:{jahr:24,zusatz:6,base:7,entries:[{date:'2026-08-10',type:'jahr'}]}
   };
   const s=c.migrate(old);
-  a.equal(s.schema,2);
+  a.equal(s.schema,3);
   a.equal(s.vac.baseLegacyTotal,7);
   a.equal(s.vac.baseJahr,null);
   a.equal(s.vac.baseZusatz,null);
@@ -42,14 +42,19 @@ ok('Schema-1-Migration erhält Daten und trennt Urlaub', ()=>{
   a.ok(s.updatedAt);
   a.ok(s.days[0].id);
   a.ok(s.closures[0].id);
+  // neue Felder vorhanden
+  a.deepEqual(s.notes, []);
+  a.deepEqual(s.reminders, []);
 });
 
-ok('Migration ist idempotent für Schema 2', ()=>{
+ok('Migration ist idempotent für Schema 3', ()=>{
   const s=c.defaults();
   const s2=c.migrate(JSON.parse(JSON.stringify(s)));
-  a.equal(s2.schema,2);
+  a.equal(s2.schema,3);
   a.equal(s2.days.length, s.days.length);
   a.equal(s2.vac.jahr,24);
+  a.deepEqual(s2.notes, []);
+  a.deepEqual(s2.reminders, []);
 });
 
 ok('Keine Doppelzählung: Tageseinträge ersetzen historische Summe', ()=>{
@@ -183,11 +188,32 @@ ok('Resturlaub-Austritt Rechnung rein arithmetisch', ()=>{
 ok('CSV enthält Urlaub und Schließtage', ()=>{
   const s=c.defaults();
   s.vac.entries=[{id:'1',date:'2026-08-03',type:'zusatz',note:'Arzt'}];
+  s.notes=[{id:'n1',date:'2026-08-03',title:'Test',text:'Hallo'}];
+  s.reminders=[{id:'r1',date:'2026-08-04',time:'09:00',title:'Backup',note:'',done:false}];
   const csv=c.toCSV(s);
   a.ok(csv.includes('Arbeitstag'));
   a.ok(csv.includes('Zusatzurlaub'));
   a.ok(csv.includes('Schließtag'));
   a.ok(csv.includes('2026-08-03'));
+  a.ok(csv.includes('Notiz Datum'));
+  a.ok(csv.includes('Erinnerung Datum'));
+  a.ok(csv.includes('Backup'));
+});
+
+ok('Kalender-Events fassen Einträge pro Datum zusammen', ()=>{
+  const s=c.defaults();
+  s.vac.entries=[{id:'1',date:'2026-12-24',type:'jahr',note:''}];
+  s.notes=[{id:'n1',date:'2026-12-24',title:'Geschenke',text:''}];
+  s.reminders=[{id:'r1',date:'2026-12-24',time:'08:00',title:'Früh los',note:'',done:false}];
+  const ev=c.eventsForDate(s,'2026-12-24');
+  const types=ev.map(x=>x.type);
+  a.ok(types.includes('closure'));
+  a.ok(types.includes('vac'));
+  a.ok(types.includes('note'));
+  a.ok(types.includes('rem'));
+  const dots=c.monthDots(s,'2026-12');
+  a.ok((dots['2026-12-24']||[]).includes('closure'));
+  a.ok((dots['2026-12-24']||[]).includes('note'));
 });
 
 console.log('Alle Tests OK');
