@@ -1,32 +1,532 @@
-let S,V='home',edit=null;const $=id=>document.getElementById(id);
-const db=()=>new Promise((r,j)=>{const q=indexedDB.open('lf',1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>r(q.result);q.onerror=j});
-async function load(){const d=await db();return new Promise(r=>{const q=d.transaction('k').objectStore('k').get('s');q.onsuccess=()=>r(q.result)})}
-async function save(){S.updatedAt=new Date().toISOString();const d=await db();d.transaction('k','readwrite').objectStore('k').put(S,'s')}
-const de=d=>d.split('-').reverse().join('.'),cl=x=>x==null?'':x<0?'neg':'pos',wd=d=>['So','Mo','Di','Mi','Do','Fr','Sa'][new Date(d+'T12:00').getDay()];
+let S,V='home',editDayId=null,editVacId=null,monthPick=null;
+const $=id=>document.getElementById(id);
+
+const db=()=>new Promise((r,j)=>{const q=indexedDB.open('lf',1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});
+async function idbGet(key){const d=await db();return new Promise((r,j)=>{const tx=d.transaction('k');const q=tx.objectStore('k').get(key);q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error);});}
+async function idbPut(key,val){const d=await db();return new Promise((r,j)=>{const tx=d.transaction('k','readwrite');tx.objectStore('k').put(val,key);tx.oncomplete=()=>r();tx.onerror=()=>j(tx.error);});}
+
+async function load(){
+  const raw=await idbGet('s');
+  if(!raw) return {state:defaults(), migrated:false};
+  const beforeSchema = raw && raw.schema ? raw.schema : 1;
+  if(beforeSchema < 2){
+    // automatic safety backup before migration
+    try{ await idbPut('s_backup_schema1_'+new Date().toISOString().slice(0,10), JSON.parse(JSON.stringify(raw))); }catch(e){ console.warn('Backup vor Migration fehlgeschlagen',e); }
+  }
+  const state=migrate(raw);
+  const migrated = beforeSchema < 2 || JSON.stringify(state)!==JSON.stringify(raw);
+  return {state, migrated};
+}
+
+async function save(){
+  S.updatedAt=new Date().toISOString();
+  S.revision=(+S.revision||0)+1;
+  await idbPut('s', S);
+}
+
+const de=d=>{if(!d) return ''; const p=d.split('-'); return p.length===3?`${p[2]}.${p[1]}.${p[0]}`:d;};
+const cl=x=>x==null?'':x<0?'neg':'pos';
+const wd=d=>['So','Mo','Di','Mi','Do','Fr','Sa'][new Date(d+'T12:00').getDay()];
 const nowM=()=>{const m=new Date().toISOString().slice(0,7);return MONTHS.includes(m)?m:MONTHS[0]};
-const go=v=>{V=v;draw()};const back='<button class="s" onclick="go(\'home\')">← Zurück</button>';
-const sg=x=>(x>0?'+':'')+fmt(x);
-function draw(){const a=$('app'),R=rows(S),m=nowM(),r=R.find(x=>x.m==m),vl=vacLeft(S.vac);
-if(V=='home')a.innerHTML=`<h2>Hallo! Monat ${m.split('-').reverse().join('/')}</h2><div class=c>Soll <b>${fmt(r.so)}</b> · Ist <b>${fmt(r.i)}</b><br>Differenz <span class="big ${cl(r.diff)}">${r.ok?sg(r.diff):'–'}</span><br>Gesamtsaldo <span class="big ${cl(r.saldo)}">${sg(r.saldo)}</span><br>Resturlaub <b>${vl.left}</b> Tage</div>
-<div class=g><button onclick="edit=null;go('day')">Arbeitstag eintragen</button><button onclick="go('month')">Monatsübersicht</button><button onclick="go('year')">Jahresübersicht</button><button onclick="go('vac')">Urlaub eintragen</button><button onclick="go('clo')">Schließtage</button><button onclick="go('bak')">Datensicherung</button></div>`;
-if(V=='day'){const e=edit!=null?S.days[edit]:{date:new Date().toISOString().slice(0,10),start:'15:00',end:'22:00',pause:0,note:''};
-a.innerHTML=back+`<div class=c><h3>Arbeitstag</h3>Datum<input id=d type=date value="${e.date}" onchange=ap()>Beginn<input id=s type=time value="${e.start}" onchange=ap()>Ende<input id=e type=time value="${e.end}" onchange=ap()>Pause (Minuten)<input id=p type=number value="${e.pause}" oninput=sh()>Notiz<input id=n value="${e.note}"><div class=w id=r></div><button onclick=sd()>Speichern</button></div>`;sh()}
-if(V=='month'){const d=S.days.map((x,i)=>({...x,i})).filter(x=>x.date.slice(0,7)==m).sort((p,q)=>p.date<q.date?-1:1);
-a.innerHTML=back+`<div class=c><h3>${m}</h3><table>${d.map(x=>`<tr><td>${wd(x.date)} ${de(x.date)}</td><td>${x.start}–${x.end}</td><td>${fmt(dur(x.start,x.end,x.pause))}</td><td><button class=s style="padding:4px;width:auto" onclick="edit=${x.i};go('day')">✎</button></td></tr>`).join('')||'<tr><td>Keine Tageseinträge'+(S.hist[m]?' (historische Monatssumme '+fmt(S.hist[m])+')':'')+'</td></tr>'}</table>
-<p>Soll <input type=number step=0.01 value="${r.so==null?'':r.so/60}" onchange="S.soll[m]=Math.round(this.value*60);save();draw()"></p>
-${S.incomplete[m]?'<div class=w>⚠ Monat als unvollständig markiert – nicht im Saldo.</div>':''}<button class=s onclick="S.incomplete[m]=!S.incomplete[m];save();draw()">${S.incomplete[m]?'Als vollständig markieren':'Als unvollständig markieren'}</button></div>`}
-if(V=='year')a.innerHTML=back+`<div class=c><table><tr><th>Monat<th>Soll<th>Ist<th>Diff<th>Saldo</tr>${R.map(x=>`<tr><td>${x.m.slice(5)}/${x.m.slice(2,4)}<td>${x.so==null?'?':fmt(x.so)}<td>${fmt(x.i)}<td class=${cl(x.diff)}>${x.ok?sg(x.diff):'⚠'}<td>${sg(x.saldo)}</tr>`).join('')}</table>
-<div class=w>Jan 2027 (01.–15.01.): Soll noch offen. Rechenvorschlag aus dem bisherigen Muster (5,6 h × 9 Werktage Mo–Fr ohne 01.01. und 06.01.) = 50,40 – bitte erst bestätigen, dann im Monat 2027-01 eintragen.</div></div>`;
-if(V=='vac')a.innerHTML=back+`<div class=c><h3>Urlaub</h3>Jahresurlaub ${S.vac.jahr} · Zusatz ${S.vac.zusatz} · bisher genommen (Startwert) ${S.vac.base}<br>Neu eingetragen: Jahr ${vl.j}, Zusatz ${vl.z}<br><span class=big>${vl.left} Tage übrig</span>
-<input id=vd type=date><select id=vt><option value=jahr>Jahresurlaub<option value=zusatz>Zusatzurlaub</select><button onclick="if($('vd').value){S.vac.entries.push({date:$('vd').value,type:$('vt').value});save();draw()}">Tag hinzufügen</button>
-${S.vac.entries.map((x,i)=>`<p>${de(x.date)} ${x.type} <button class=s style="width:auto;padding:4px" onclick="S.vac.entries.splice(${i},1);save();draw()">✕</button></p>`).join('')}
-<div class=w>Resturlaub zum Austritt 15.01.2027: noch nicht berechnet – rechtlich zu prüfen (Teilanspruch, Übertrag).</div></div>`;
-if(V=='clo')a.innerHTML=back+S.closures.map((x,i)=>`<div class=c><b>${wd(x.date)} ${de(x.date)}</b><br>Ausgefallene Soll-Std<input type=number step=0.01 value="${x.ausfall==null?'':x.ausfall/60}" onchange="S.closures[${i}].ausfall=Math.round(this.value*60);save()">Vorgearbeitet (Std)<input type=number step=0.01 value="${x.vor/60}" onchange="S.closures[${i}].vor=Math.round(this.value*60);save()">Nachgearbeitet (Std)<input type=number step=0.01 value="${x.ausgl/60}" onchange="S.closures[${i}].ausgl=Math.round(this.value*60);save()">Notiz<input value="${x.note}" onchange="S.closures[${i}].note=this.value;save()"></div>`).join('')+`<div class=c>Weiterer Schließtag (z. B. Pfingsten)<input id=cd type=date><button onclick="if($('cd').value){S.closures.push({date:$('cd').value,ausfall:null,vor:0,nach:0,ausgl:0,note:''});S.closures.sort((p,q)=>p.date<q.date?-1:1);save();draw()}">Hinzufügen</button></div>`;
-if(V=='bak')a.innerHTML=back+`<div class=c><div class=w>Daten liegen nur auf diesem Gerät. Ohne Backup gehen sie bei Verlust oder Zurücksetzen verloren!</div><button onclick=ex('json')>Backup (JSON)</button><button onclick=ex('csv')>Export für Excel (CSV)</button>Backup wiederherstellen<input type=file accept=.json onchange=im(this)></div>`}
-function ap(){if(edit==null)$('p').value=autoPause($('d').value,$('s').value,$('e').value);sh()}
-function sh(){$('r').textContent='Gearbeitet: '+fmt(dur($('s').value,$('e').value,$('p').value))+' Std'}
-async function sd(){const e={date:$('d').value,start:$('s').value,end:$('e').value,pause:+$('p').value||0,note:$('n').value};if(!e.date||!e.start||!e.end)return alert('Bitte alles ausfüllen');if(edit!=null)S.days[edit]=e;else S.days.push(e);await save();edit=null;go('home')}
-function dl(n,t,mime){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:mime}));a.download=n;a.click()}
-function ex(k){if(k=='json')dl('stunden-backup.json',JSON.stringify(S),'application/json');else dl('stunden.csv','Datum;Beginn;Ende;Pause;Stunden;Notiz\n'+S.days.map(x=>[x.date,x.start,x.end,x.pause,fmt(dur(x.start,x.end,x.pause)),x.note].join(';')).join('\n'),'text/csv')}
-function im(i){const f=i.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{const d=JSON.parse(r.result);if(!d.days||!d.soll)throw 0;if(confirm('Achtung: Alle jetzigen Daten werden ÜBERSCHRIEBEN. Fortfahren?')){S=d;await save();go('home')}}catch(e){alert('Datei ungültig')}};r.readAsText(f)}
-(async()=>{S=(await load())||defaults();await save();draw();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js')})();
+const curMonth=()=> monthPick && MONTHS.includes(monthPick) ? monthPick : nowM();
+function shiftMonth(delta){const m=curMonth(); const i=MONTHS.indexOf(m); const ni=Math.min(MONTHS.length-1, Math.max(0,i+delta)); monthPick=MONTHS[ni]; draw();}
+const go=v=>{V=v;draw();window.scrollTo({top:0,behavior:'smooth'});};
+const back='<button class="secondary back-btn" onclick="go(\'home\')">← Zurück</button>';
+const sg=fmtSigned;
+function esc(s){return String(s??'').replace(/[&<>"']/g, m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));}
+function dayById(id){return S.days.find(x=>x.id===id);}
+function vacById(id){return S.vac.entries.find(x=>x.id===id);}
+
+function dayConflictsText(conf){return conf.length?`<div class="notice warn" style="margin-top:10px">⚠ ${conf.map(esc).join('<br>')}</div>`:'';}
+
+function greet(){
+  const h=new Date().getHours();
+  if(h<11) return {t:'Guten Morgen', e:'☀️', love:'Einen sanften Start in den Tag.'};
+  if(h<17) return {t:'Guten Tag', e:'🌼', love:'Schön, dass du da bist.'};
+  return {t:'Guten Abend', e:'🌙', love:'Gut gemacht heute.'};
+}
+function monthName(mm){const [y,mo]=mm.split('-'); return `${mo}/${y.slice(2)}`;}
+function monthLong(mm){const [y,mo]=mm.split('-'); const names=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember']; return `${names[+mo-1]} ${y}`;}
+
+function ringSVG(r){
+  const so=r.so||0, ist=Math.max(0,r.i||0);
+  const pct = so>0 ? Math.min(ist/so,1) : 0;
+  const c=2*Math.PI*52;
+  const off=c*(1-pct);
+  const over = so>0 && ist>so;
+  const color = over ? 'var(--sage)' : 'var(--honey)';
+  return `<svg class="ring" viewBox="0 0 120 120" role="img" aria-label="Fortschritt">
+    <circle class="ring-bg" cx="60" cy="60" r="52"/>
+    <circle class="ring-fg" cx="60" cy="60" r="52" style="stroke:${color};stroke-dasharray:${c.toFixed(1)};stroke-dashoffset:${off.toFixed(1)}"/>
+    <text class="ring-center" x="60" y="58" text-anchor="middle">${esc(fmt(r.i))}</text>
+    <text class="ring-center-sub" x="60" y="72" text-anchor="middle">von ${esc(r.so==null?'–':fmt(r.so))} Std.</text>
+  </svg>`;
+}
+
+function chartSVG(R){
+  const rows=R.filter(x=>x.so!=null || (x.i!=null && x.i>0));
+  const max=Math.max(1,...rows.map(x=>Math.max(x.so||0,x.i||0)));
+  const W=720,H=240,padL=42,padR=16,padT=16,padB=34;
+  const innerW=W-padL-padR, innerH=H-padT-padB;
+  const bw=Math.min(36, (innerW/rows.length)*0.28);
+  const gap=(innerW/rows.length);
+  const y=v=>padT+innerH-(v/max*innerH);
+  const bars=rows.map((x,i)=>{
+    const cx=padL + i*gap + gap/2;
+    const soH=Math.max(0,(x.so||0)/max*innerH);
+    const isH=Math.max(0,(x.i||0)/max*innerH);
+    const label=x.m.slice(5);
+    const incomplete=S.incomplete[x.m]?'*':'';
+    return `
+      <rect x="${(cx-bw-2).toFixed(1)}" y="${y(x.so||0).toFixed(1)}" width="${bw.toFixed(1)}" height="${soH.toFixed(1)}" rx="6" fill="#ECDCA8"/>
+      <rect x="${(cx+2).toFixed(1)}" y="${y(x.i||0).toFixed(1)}" width="${bw.toFixed(1)}" height="${isH.toFixed(1)}" rx="6" fill="#A8C3A0"/>
+      <text x="${cx.toFixed(1)}" y="${H-10}" text-anchor="middle" font-size="12" fill="#7A6A58">${label}${incomplete}</text>`;
+  }).join('');
+  const grid=[0,0.5,1].map(t=>{const gv=max*t; const yy=y(gv); return `<line x1="${padL}" y1="${yy}" x2="${W-padR}" y2="${yy}" stroke="#EFE3C8" stroke-dasharray="4 4"/><text x="8" y="${yy+4}" font-size="11" fill="#9A8A78">${(gv/60).toFixed(0)}</text>`;}).join('');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Monatsvergleich Soll und Ist">${grid}${bars}</svg>`;
+}
+
+function topbar(){
+  const mode = document.documentElement.getAttribute('data-theme')==='mocha' ? 'mocha' : 'light';
+  const label = mode==='mocha' ? '☀️ Hell' : '☕ Warm';
+  return `<div class="topbar"><div class="brand"><div class="brand-mark">☕</div><div class="brand-name">Stunden & Urlaub</div></div><button class="theme-btn" onclick="toggleTheme()">${label}</button></div>`;
+}
+
+function draw(){
+  const a=$('app'); const R=rows(S); const m=curMonth(); const r=R.find(x=>x.m==m) || R[R.length-1]; const vl=vacLeft(S.vac);
+  const g=greet();
+
+  if(V=='home'){
+    const usedTotal = Math.max(0, vl.takenTotal);
+    const total = Math.max(1, vl.total);
+    const usedPct = Math.min(100, (usedTotal/total)*100);
+    const saldoClass = r.saldo<0?'value-neg':(r.saldo>0?'value-pos':'');
+    const diffClass = r.diff<0?'value-neg':(r.diff>0?'value-pos':'');
+    a.innerHTML=`
+    <div class="page">
+      ${topbar()}
+      <div class="greeting">
+        <h1>${g.t} ${g.e}</h1>
+        <p class="date">${monthLong(m)} · ${esc(de(new Date().toISOString().slice(0,10)))}</p>
+        <p class="love">${g.love}</p>
+      </div>
+
+      <div class="card hero">
+        <div class="ring-wrap">
+          ${ringSVG(r)}
+          <div class="ring-sub">Dieser Monat: <strong>${esc(fmt(r.i))} Std.</strong> gearbeitet</div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="card stat">
+          <div class="stat-label"><span class="icon-badge">🧭</span>Gesamtsaldo</div>
+          <div class="stat-value ${saldoClass}">${sg(r.saldo)}</div>
+          <div class="stat-note">Über alle Monate zusammen.</div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label"><span class="icon-badge">📊</span>Dieser Monat</div>
+          <div class="stat-value ${diffClass}">${r.ok?sg(r.diff):'–'}</div>
+          <div class="stat-note">${r.so==null?'Soll ist noch offen.':`Soll ${fmt(r.so)} · Ist ${fmt(r.i)} Std.`}</div>
+        </div>
+        <div class="card stat">
+          <div class="stat-label"><span class="icon-badge">🌸</span>Resturlaub</div>
+          <div class="stat-value">${vl.leftTotal} Tage</div>
+          <div class="stat-note">${vl.knownSplit?`Jahr ${vl.leftJ} · Zusatz ${vl.leftZ}`:`Aufteilung noch offen (${vl.legacy} Tage Startwert)`}</div>
+          <div class="vac-bar" aria-hidden="true"><div class="vac-bar-fill" style="width:${usedPct}%"></div></div>
+          <div class="small" style="margin-top:8px">${usedTotal} von ${vl.total} Tagen genommen</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Die letzten Monate</div>
+        <div class="chart-wrap">${chartSVG(R)}</div>
+        <div class="chart-legend"><span class="legend-item"><span class="swatch soll"></span>Soll</span><span class="legend-item"><span class="swatch ist"></span>Ist</span><span class="legend-item small">* unvollständig</span></div>
+      </div>
+
+      <div>
+        <div class="section-title" style="margin:4px 4px 10px">Was möchtest du tun?</div>
+        <div class="tiles">
+          <button class="tile primary" onclick="editDayId=null;go('day')"><div class="tile-icon">☀️</div><div>Arbeitstag<br>eintragen</div><div class="tile-sub">Beginn, Ende, Pause</div></button>
+          <button class="tile" onclick="go('month')"><div class="tile-icon">📅</div><div>Monats-<br>übersicht</div><div class="tile-sub">Tage ansehen</div></button>
+          <button class="tile" onclick="go('year')"><div class="tile-icon">🌿</div><div>Jahres-<br>übersicht</div><div class="tile-sub">Alle Monate</div></button>
+          <button class="tile" onclick="go('vac')"><div class="tile-icon">🌸</div><div>Urlaub</div><div class="tile-sub">Tage & Rest</div></button>
+          <button class="tile" onclick="go('clo')"><div class="tile-icon">🏠</div><div>Schließtage</div><div class="tile-sub">Studio zu</div></button>
+          <button class="tile" onclick="go('bak')"><div class="tile-icon">💾</div><div>Daten-<br>sicherung</div><div class="tile-sub">Backup & Export</div></button>
+        </div>
+      </div>
+      <div class="footer-note">Alles bleibt auf diesem Gerät. 💛</div>
+    </div>`;
+  }
+
+  if(V=='day'){
+    const e=editDayId?dayById(editDayId):{date:new Date().toISOString().slice(0,10),start:'15:00',end:'22:00',pause:autoPause(new Date().toISOString().slice(0,10),'15:00','22:00'),note:''};
+    const isEdit=!!editDayId;
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>${isEdit?'Arbeitstag bearbeiten':'Arbeitstag eintragen'}</h2>
+        <p class="small" style="margin:6px 0 14px">Trag einfach ein, wann du gearbeitet hast.</p>
+        <div class="field"><label>Datum</label><input id=d type=date value="${esc(e.date)}" onchange=ap()></div>
+        <div class="form-grid" style="margin-top:14px">
+          <div class="field"><label>Beginn</label><input id=s type=time value="${esc(e.start)}" onchange=ap()></div>
+          <div class="field"><label>Ende</label><input id=e type=time value="${esc(e.end)}" onchange=ap()></div>
+        </div>
+        <div class="field"><label>Pause (Minuten)</label><input id=p type=number min=0 step=1 value="${+e.pause||0}" oninput=sh()></div>
+        <div class="field"><label>Notiz (optional)</label><input id=n value="${esc(e.note||'')}" placeholder="z. B. kurzer Tag"></div>
+        <div class="preview"><div class="preview-label">Gearbeitet</div><div class="preview-value" id=pv></div></div>
+        <div id=dayWarn></div>
+        <div class="form-actions">
+          <button onclick="sd()">Speichern</button>
+          ${isEdit?'<button class="secondary danger-text" onclick="delDay()">Eintrag löschen</button>':''}
+        </div>
+      </div></div>`;
+    sh();
+  }
+
+  if(V=='month'){
+    const d=S.days.filter(x=>mOf(x.date)==m && x.kind!=='free').slice().sort((p,q)=>p.date<q.date?-1:p.date>q.date?1:(p.start||'').localeCompare(q.start||''));
+    const histHint = (!d.length && S.hist[m]!=null) ? ` (historische Monatssumme ${fmt(S.hist[m])} Std)` : '';
+    const mi=MONTHS.indexOf(m);
+    a.innerHTML=`<div class="page">${back}
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
+          <button class="secondary icon-btn" aria-label="Vorheriger Monat" onclick="shiftMonth(-1)" ${mi<=0?'disabled':''}>←</button>
+          <h2 style="margin:0;text-align:center">Monatsübersicht<br><span style="font-size:18px;color:var(--muted);font-weight:700">${monthLong(m)}</span></h2>
+          <button class="secondary icon-btn" aria-label="Nächster Monat" onclick="shiftMonth(1)" ${mi>=MONTHS.length-1?'disabled':''}>→</button>
+        </div>
+        <p class="small" style="margin:6px 0 14px">Hier siehst du alle eingetragenen Tage.</p>
+        ${d.length?`<div class="stack">${d.map(x=>`<div class="card soft" style="padding:14px">
+          <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+            <div><div style="font-weight:700">${esc(wd(x.date))} ${esc(de(x.date))}</div><div class="small">${esc(x.start)}–${esc(x.end)} · Pause ${+x.pause||0} Min</div>${x.note?`<div class="small" style="margin-top:4px">${esc(x.note)}</div>`:''}</div>
+            <div style="text-align:right"><div style="font-weight:700;font-size:22px">${fmt(dur(x.start,x.end,x.pause))}</div><button class="secondary small-btn" style="margin-top:8px;width:auto" onclick="editDayId='${esc(x.id)}';go('day')">Bearbeiten</button></div>
+          </div></div>`).join('')}</div>`:`<div class="notice">Noch keine Tageseinträge in diesem Monat.${histHint}</div>`}
+        <div class="field" style="margin-top:16px"><label>Sollstunden für diesen Monat</label><input type="text" inputmode="decimal" value="${r.so==null?'':String((r.so/60).toFixed(2)).replace('.',',')}" onchange="setSoll('${m}',this.value)"><div class="helper">Nur ändern, wenn du den richtigen Wert sicher weißt.</div></div>
+        ${S.incomplete[m]?'<div class="notice warn" style="margin-top:14px">⚠ Dieser Monat ist als unvollständig markiert und zählt nicht im Saldo.</div>':''}
+        <div class="form-actions"><button class="secondary" onclick="toggleIncomplete('${m}')">${S.incomplete[m]?'Als vollständig markieren':'Als unvollständig markieren'}</button></div>
+      </div></div>`;
+  }
+
+  if(V=='year'){
+    const jan = jan2027Suggestion();
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>Jahresübersicht</h2>
+        <p class="small" style="margin:6px 0 14px">Ein ruhiger Blick über alle Monate.</p>
+        <div class="stack">${R.map(x=>{
+          const max=Math.max(x.so||0, x.i||0, 1);
+          const soPct=Math.round((x.so||0)/max*100);
+          const isPct=Math.round((x.i||0)/max*100);
+          const tone=x.ok?(x.diff<0?'neg':'pos'):'';
+          return `<div class="card soft" style="padding:14px">
+          <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
+            <div style="font-weight:700">${monthName(x.m)} ${S.incomplete[x.m]?'<span class="pill warn" style="margin-left:6px">unvollständig</span>':''}</div>
+            <div class="${cl(x.diff)}" style="font-weight:700;font-size:20px">${x.ok?sg(x.diff):(x.so==null?'Soll offen':'⚠ offen')}</div>
+          </div>
+          <div class="small" style="margin-top:6px">Soll ${x.so==null?'–':fmt(x.so)} · Ist ${fmt(x.i)} · Saldo ${sg(x.saldo)}</div>
+          <div class="mini-bar ${tone}" style="margin-top:10px"><span style="width:${isPct}%;display:block"></span></div>
+          <div class="small" style="margin-top:6px">Ist-Anteil im Vergleich zum Soll</div>
+        </div>`;}).join('')}</div>
+      </div>
+      <div class="card"><h3>Januar 2027 (01.–15.01.)</h3>
+        <div class="notice warn"><div class="notice-title">Soll noch offen – bitte erst bestätigen.</div>
+        <div>Rechenvorschlag (nicht bestätigt): ${esc(jan.text)}.</div>
+        <div class="helper" style="margin-top:8px">Muster: 5,6 Std pro Werktag (Mo–Fr), ohne Feiertage. Das passt zu Feb–Dez 2026; Juni ist etwas höher (Ursache unklar) und wurde nicht übernommen.</div></div>
+        <div class="field" style="margin-top:14px"><label>Soll für 2027-01 (Stunden)</label><input type="text" inputmode="decimal" value="${S.soll['2027-01']==null?'':String((S.soll['2027-01']/60).toFixed(2)).replace('.',',')}" placeholder="z. B. 50,40" onchange="setSoll('2027-01',this.value)"><div class="helper">Nur eintragen, wenn du den Wert bestätigt hast.</div></div>
+      </div>
+    </div>`;
+  }
+
+  if(V=='vac'){
+    const vlv=vacLeft(S.vac);
+    const e26=vacStats(S.vac,2026), e27=vacStats(S.vac,2027);
+    const editing = editVacId ? vacById(editVacId) : null;
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>Urlaub</h2>
+        <div class="notice ${vlv.knownSplit?'':'warn'}">
+          <div class="notice-title">Resturlaub gesamt: ${vlv.leftTotal} Tage</div>
+          <div>Von ${vlv.total} Tagen insgesamt sind ${vlv.takenTotal} genommen.</div>
+          ${!vlv.knownSplit?'<div style="margin-top:8px;font-weight:700">Aufteilung der 7 genommenen Tage offen. Die getrennte Rechnung (Jahr/Zusatz) ist vorläufig, bis die Aufteilung eingetragen ist.</div>':''}
+        </div>
+        <div class="stats" style="margin-top:14px">
+          <div class="card soft stat">
+            <div class="stat-label"><span class="icon-badge">🌿</span>Jahresurlaub</div>
+            <div class="stat-value">${vlv.knownSplit?vlv.leftJ:'–'}</div>
+            <div class="stat-note">${vlv.knownSplit?`${vlv.takenJ} von ${S.vac.jahr} genommen`:`${S.vac.jahr} Tage insgesamt · Aufteilung offen`}</div>
+            <div class="vac-bar"><div class="vac-bar-fill" style="width:${S.vac.jahr?Math.min(100,(vlv.knownSplit?vlv.takenJ:0)/S.vac.jahr*100):0}%"></div></div>
+          </div>
+          <div class="card soft stat">
+            <div class="stat-label"><span class="icon-badge">🌸</span>Zusatzurlaub</div>
+            <div class="stat-value">${vlv.knownSplit?vlv.leftZ:'–'}</div>
+            <div class="stat-note">${vlv.knownSplit?`${vlv.takenZ} von ${S.vac.zusatz} genommen`:`${S.vac.zusatz} Tage insgesamt · Aufteilung offen`}</div>
+            <div class="vac-bar"><div class="vac-bar-fill" style="width:${S.vac.zusatz?Math.min(100,(vlv.knownSplit?vlv.takenZ:0)/S.vac.zusatz*100):0}%"></div></div>
+          </div>
+          <div class="card soft stat">
+            <div class="stat-label"><span class="icon-badge">🧺</span>Neu eingetragen</div>
+            <div class="stat-value" style="font-size:26px">J ${vlv.j} · Z ${vlv.z}</div>
+            <div class="stat-note">Einträge in dieser App (alle Jahre zusammen).</div>
+          </div>
+        </div>
+        <div class="form-grid" style="margin-top:14px">
+          <div class="field"><label>Startwert Jahresurlaub genommen</label><input type="number" min="0" step="1" value="${S.vac.baseJahr==null?'':S.vac.baseJahr}" placeholder="noch offen" onchange="setVacBase('jahr',this.value)"></div>
+          <div class="field"><label>Startwert Zusatzurlaub genommen</label><input type="number" min="0" step="1" value="${S.vac.baseZusatz==null?'':S.vac.baseZusatz}" placeholder="noch offen" onchange="setVacBase('zusatz',this.value)"></div>
+        </div>
+        <div class="helper">Wenn du die Aufteilung weißt, trag sie hier ein (z. B. 7 und 0). Dann stimmt die getrennte Rechnung.</div>
+      </div>
+
+      <div class="card"><h3>${editing?'Urlaubseintrag bearbeiten':'Urlaubstag eintragen'}</h3>
+        <div class="field"><label>Datum</label><input id=vd type=date value="${esc(editing?.date||'')}"></div>
+        <div class="field"><label>Art</label><select id=vt><option value="jahr" ${editing?.type!=='zusatz'?'selected':''}>Jahresurlaub</option><option value="zusatz" ${editing?.type==='zusatz'?'selected':''}>Zusatzurlaub (Schwerbehinderung)</option></select></div>
+        <div class="field"><label>Notiz (optional)</label><input id=vn value="${esc(editing?.note||'')}" placeholder="z. B. Arzttermin"></div>
+        <div id=vacWarn></div>
+        <div class="form-actions">
+          <button onclick="saveVac()">${editing?'Änderung speichern':'Urlaubstag hinzufügen'}</button>
+          ${editing?'<button class="secondary" onclick="editVacId=null;draw()">Abbrechen</button>':''}
+        </div>
+      </div>
+
+      <div class="card"><h3>Eingetragene Urlaubstage</h3>
+        ${S.vac.entries.length?`<div class="stack">${S.vac.entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>`<div class="card soft" style="padding:14px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><div style="font-weight:700">${esc(de(x.date))}</div><div class="small">${x.type==='zusatz'?'Zusatzurlaub':'Jahresurlaub'}${x.note?` · ${esc(x.note)}`:''}</div></div><div style="display:flex;gap:8px"><button class="secondary small-btn" style="width:auto" onclick="editVacId='${esc(x.id)}';draw()">Bearbeiten</button><button class="secondary small-btn" style="width:auto" onclick="delVac('${esc(x.id)}')">Löschen</button></div></div></div>`).join('')}</div>`:'<div class="notice">Noch keine Urlaubstage eingetragen.</div>'}
+        <div class="helper" style="margin-top:12px">2026: Jahr ${e26.j}, Zusatz ${e26.z}. · 2027: Jahr ${e27.j}, Zusatz ${e27.z}. Urlaubstage dürfen nicht doppelt gebucht werden und nicht auf einen Schließtag fallen.</div>
+      </div>
+
+      <div class="card"><h3>Resturlaub zum Austritt (15.01.2027)</h3>
+        <div class="notice warn"><div class="notice-title">Vorläufige Berechnung, rechtlich nicht geprüft.</div>Bitte mit Arbeitgeber oder Beratung klären. Diese Rechnung zeigt nur die Zahlen, die du hier einträgst.</div>
+        <div class="form-grid" style="margin-top:14px">
+          <div class="field"><label>Anspruch 2026 gesamt (Tage)</label><input type="text" inputmode="decimal" value="${v(S.exit.anspruch2026)}" onchange="setExit('anspruch2026',this.value)"></div>
+          <div class="field"><label>Genommen 2026 (Tage)</label><input type="text" inputmode="decimal" value="${v(S.exit.genommen2026)}" onchange="setExit('genommen2026',this.value)"></div>
+          <div class="field"><label>Übertrag aus 2026 nach 2027 (Tage)</label><input type="text" inputmode="decimal" value="${v(S.exit.uebertrag2026nach2027)}" onchange="setExit('uebertrag2026nach2027',this.value)"></div>
+          <div class="field"><label>Anspruch 2027 anteilig (Tage)</label><input type="text" inputmode="decimal" value="${v(S.exit.anspruch2027)}" onchange="setExit('anspruch2027',this.value)"></div>
+          <div class="field"><label>Genommen 2027 (Tage)</label><input type="text" inputmode="decimal" value="${v(S.exit.genommen2027)}" onchange="setExit('genommen2027',this.value)"></div>
+          <div class="field"><label>Monate 2027 (Annahme, änderbar)</label><input type="text" inputmode="decimal" value="${v(S.exit.annahmeMonate2027)}" onchange="setExit('annahmeMonate2027',this.value)"></div>
+        </div>
+        <div class="field"><label>Notiz</label><input value="${esc(S.exit.notiz||'')}" onchange="setExit('notiz',this.value,true)"></div>
+        ${renderExitCalc()}
+      </div>
+    </div>`;
+  }
+
+  if(V=='clo'){
+    const t=closureTotals(S.closures);
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>Schließtage</h2>
+        <p class="small" style="margin:6px 0 14px">Schließtage sind kein Urlaub. Hier wird nur festgehalten, wie ausgefallene Stunden nachgearbeitet wurden.</p>
+        <div class="notice">Summe: Ausfall ${fmt(t.ausfall)} Std · vorgearbeitet ${fmt(t.vor)} Std · ausgeglichen ${fmt(t.ausgl)} Std · noch nachzuarbeiten ${fmt(t.rest)} Std${t.offen?` · ${t.offen} Tag(e) ohne Ausfall-Angabe`:''}</div>
+      </div>
+      ${S.closures.slice().sort((a,b)=>a.date.localeCompare(b.date)).map((x)=>{const r=closureRemaining(x); return `<div class="card"><div style="font-weight:700;margin-bottom:10px">${esc(wd(x.date))} ${esc(de(x.date))}</div>
+        <div class="form-grid">
+          <div class="field"><label>Ausgefallene Soll-Stunden</label><input type="text" inputmode="decimal" value="${r.ausfall==null?'':String((r.ausfall/60).toFixed(2)).replace('.',',')}" onchange="setClosure('${x.id}','ausfall',this.value)"></div>
+          <div class="field"><label>Vorgearbeitet (Stunden)</label><input type="text" inputmode="decimal" value="${String((r.vor/60).toFixed(2)).replace('.',',')}" onchange="setClosure('${x.id}','vor',this.value)"></div>
+          <div class="field"><label>Ausgeglichen (Stunden)</label><input type="text" inputmode="decimal" value="${String((r.ausgl/60).toFixed(2)).replace('.',',')}" onchange="setClosure('${x.id}','ausgl',this.value)"></div>
+          <div class="field"><label>Noch nachzuarbeiten</label><input type="text" value="${r.rest==null?'offen':String((r.rest/60).toFixed(2)).replace('.',',')}" disabled></div>
+        </div>
+        <div class="field"><label>Notiz</label><input value="${esc(x.note||'')}" onchange="setClosure('${x.id}','note',this.value,true)"></div>
+        <div class="form-actions"><button class="secondary danger-text" onclick="delClosure('${x.id}')">Schließtag löschen</button></div>
+      </div>`;}).join('')}
+      <div class="card"><h3>Weiteren Schließtag hinzufügen</h3>
+        <div class="field"><label>Datum</label><input id=cd type=date></div>
+        <div id=cloWarn></div>
+        <div class="form-actions"><button onclick="addClosure()">Schließtag hinzufügen</button></div>
+      </div>
+    </div>`;
+  }
+
+  if(V=='bak'){
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>Datensicherung</h2>
+        <div class="notice warn" style="margin-top:12px"><div class="notice-title">Deine Daten liegen nur auf diesem Gerät.</div>Ohne Backup können sie bei Verlust oder Zurücksetzen des Geräts verloren gehen. Bitte regelmäßig sichern.</div>
+        <div class="form-actions">
+          <button onclick="ex('json')">Backup speichern (JSON)</button>
+          <button class="secondary" onclick="ex('csv')">Export für Excel (CSV)</button>
+        </div>
+      </div>
+      <div class="card"><h3>Backup wiederherstellen</h3>
+        <p class="small" style="margin-bottom:10px">Damit werden die aktuellen Daten auf diesem Gerät ersetzt. Vorher wird automatisch ein Sicherheits-Backup angelegt.</p>
+        <input type=file accept=".json,application/json" onchange="im(this)">
+      </div>
+    </div>`;
+  }
+}
+
+function v(x){return x==null?'':String(x).replace('.',',');}
+
+function renderExitCalc(){
+  const c=exitCalc(S.exit);
+  const line=(label,val,formula)=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #efe3c8"><div>${label}<div class="small">${esc(formula||'')}</div></div><div style="font-weight:700">${val==null?'–':String(val).replace('.',',')}</div></div>`;
+  return `<div class="card soft" style="margin-top:14px;padding:16px">
+    <div style="font-weight:700;margin-bottom:8px">Rechnung (nur aus deinen Eingaben)</div>
+    ${line('Rest 2026', c.rest2026, 'Anspruch 2026 minus genommen 2026 minus Übertrag nach 2027')}
+    ${line('Rest 2027', c.rest2027, 'Anspruch 2027 plus Übertrag aus 2026 minus genommen 2027')}
+    ${line('Gesamt offen', c.totalRest, 'Rest 2026 plus Rest 2027')}
+    <div class="helper" style="margin-top:10px">Wenn ein Feld leer ist, bleibt das Ergebnis offen. Es wird keine Rechtsregel automatisch angenommen.</div>
+  </div>`;
+}
+
+function showWarn(id, msgs){
+  const el=$(id); if(!el) return;
+  el.innerHTML = msgs && msgs.length ? `<div class="notice warn" style="margin-top:12px">⚠ ${msgs.map(esc).join('<br>')}</div>` : '';
+}
+
+// Day handlers
+function ap(){ // auto pause on change
+  if(editDayId) return sh();
+  const dv=$('d').value, sv=$('s').value, ev=$('e').value;
+  if(dv&&sv&&ev) $('p').value = autoPause(dv,sv,ev);
+  sh();
+}
+function sh(){
+  const sv=$('s').value, ev=$('e').value, pv=+$('p').value||0;
+  const mins = (sv&&ev)?dur(sv,ev,pv):0;
+  $('pv').textContent = fmt(mins)+' Std';
+  // live conflict hint
+  const entry={date:$('d').value,start:sv,end:ev,pause:pv,note:$('n').value};
+  const conflicts=validateDayEntry(S, entry, editDayId);
+  showWarn('dayWarn', conflicts);
+}
+async function sd(){
+  const entry={date:$('d').value,start:$('s').value,end:$('e').value,pause:+$('p').value||0,note:$('n').value,kind:'work'};
+  if(!entry.date||!entry.start||!entry.end) return alert('Bitte Datum, Beginn und Ende ausfüllen.');
+  const conflicts=validateDayEntry(S, entry, editDayId);
+  if(conflicts.length) return showWarn('dayWarn', conflicts);
+  if(editDayId){
+    const ex=dayById(editDayId); Object.assign(ex, entry, {updatedAt:new Date().toISOString()});
+  } else {
+    S.days.push({id:uid(), ...entry, updatedAt:new Date().toISOString()});
+  }
+  await save(); editDayId=null; go('home');
+}
+async function delDay(){
+  if(!editDayId) return;
+  if(!confirm('Diesen Arbeitstag wirklich löschen?')) return;
+  S.days=S.days.filter(x=>x.id!==editDayId);
+  await save(); editDayId=null; go('month');
+}
+
+// Month/year handlers
+async function setSoll(month, val){
+  const n=numOrNull(val);
+  if(n==null || val.trim()==='') { delete S.soll[month]; }
+  else { S.soll[month]=Math.round(n*60); }
+  await save(); draw();
+}
+async function toggleIncomplete(month){
+  S.incomplete[month]=!S.incomplete[month];
+  await save(); draw();
+}
+
+// Vacation handlers
+async function setVacBase(kind, val){
+  const n = val===''?null:Math.max(0, Math.floor(+val||0));
+  if(kind==='jahr') S.vac.baseJahr=n; else S.vac.baseZusatz=n;
+  // when user sets split, keep legacy as info but split becomes authoritative
+  await save(); draw();
+}
+async function saveVac(){
+  const entry={date:$('vd').value, type:$('vt').value, note:$('vn').value||''};
+  if(!entry.date) return alert('Bitte ein Datum auswählen.');
+  const conflicts=validateVacEntry(S, entry, editVacId);
+  if(conflicts.length) return showWarn('vacWarn', conflicts);
+  if(editVacId){ Object.assign(vacById(editVacId), entry, {updatedAt:new Date().toISOString()}); editVacId=null; }
+  else { S.vac.entries.push({id:uid(), ...entry, updatedAt:new Date().toISOString()}); }
+  await save(); draw();
+}
+async function delVac(id){
+  if(!confirm('Diesen Urlaubseintrag wirklich löschen?')) return;
+  S.vac.entries=S.vac.entries.filter(x=>x.id!==id);
+  await save(); draw();
+}
+async function setExit(field, val, isText){
+  if(isText){ S.exit[field]=val; }
+  else {
+    const n=numOrNull(val);
+    S.exit[field]= (val.trim()==='')?null:n;
+  }
+  await save(); draw();
+}
+
+// Closure handlers
+async function addClosure(){
+  const date=$('cd').value;
+  if(!date) return alert('Bitte ein Datum auswählen.');
+  const entry={id:uid(), date, ausfall:null, vor:0, ausgl:0, note:'', updatedAt:new Date().toISOString()};
+  const conflicts=validateClosure(S, entry, null);
+  if(conflicts.length) return showWarn('cloWarn', conflicts);
+  S.closures.push(entry);
+  S.closures.sort((a,b)=>a.date.localeCompare(b.date));
+  await save(); draw();
+}
+async function setClosure(id, field, val, isText){
+  const c=S.closures.find(x=>x.id===id); if(!c) return;
+  if(isText){ c[field]=val; }
+  else {
+    const n=numOrNull(val);
+    const mins = (n==null || String(val).trim()==='') ? (field==='ausfall'?null:0) : Math.round(n*60);
+    c[field]=mins;
+  }
+  c.updatedAt=new Date().toISOString();
+  await save(); draw();
+}
+async function delClosure(id){
+  if(!confirm('Diesen Schließtag wirklich löschen?')) return;
+  S.closures=S.closures.filter(x=>x.id!==id);
+  await save(); draw();
+}
+
+// Backup / export
+function dl(name, text, mime){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([text],{type:mime}));
+  a.download=name; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+}
+function ex(kind){
+  if(kind==='json') dl('stunden-backup.json', JSON.stringify(S,null,2), 'application/json');
+  else dl('stunden-export.csv', toCSV(S), 'text/csv;charset=utf-8');
+}
+function im(input){
+  const f=input.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=async()=>{
+    try{
+      const raw=JSON.parse(r.result);
+      if(!raw || typeof raw!=='object' || (!raw.days && !raw.soll && !raw.vac)) throw new Error('Format');
+      // auto safety backup of current state
+      try{ await idbPut('s_backup_before_import_'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-'), JSON.parse(JSON.stringify(S))); }catch(e){}
+      if(!confirm('Achtung: Die aktuellen Daten auf diesem Gerät werden durch das Backup ersetzt. Vorher wurde automatisch ein Sicherheits-Backup angelegt. Fortfahren?')){ input.value=''; return; }
+      S = migrate(raw);
+      await save(); go('home');
+    }catch(e){ alert('Datei konnte nicht gelesen werden. Bitte eine gültige Backup-Datei auswählen.'); }
+    input.value='';
+  };
+  r.readAsText(f);
+}
+
+function applyTheme(theme){
+  const t = theme==='mocha' ? 'mocha' : 'light';
+  document.documentElement.setAttribute('data-theme', t);
+  const meta=document.querySelector('meta[name="theme-color"]');
+  if(meta) meta.setAttribute('content', t==='mocha' ? '#2A2320' : '#FFF8E7');
+  try{ localStorage.setItem('lf-theme', t); }catch(e){}
+}
+function toggleTheme(){
+  const cur=document.documentElement.getAttribute('data-theme')==='mocha'?'mocha':'light';
+  applyTheme(cur==='mocha'?'light':'mocha');
+  draw();
+}
+function initTheme(){
+  let t='light';
+  try{ t=localStorage.getItem('lf-theme') || 'light'; }catch(e){}
+  applyTheme(t);
+}
+
+// init
+(async()=>{
+  try{
+    initTheme();
+    const res=await load();
+    S=res.state;
+    if(res.migrated) await save();
+    draw();
+    if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+  }catch(e){
+    console.error(e);
+    const a=$('app'); if(a) a.innerHTML='<div class="card"><h2>Fehler beim Laden</h2><p class="small">Bitte Seite neu laden. Wenn das nicht hilft, sag Bescheid.</p></div>';
+  }
+})();

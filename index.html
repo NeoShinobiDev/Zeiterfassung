@@ -1,8 +1,24 @@
-<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#0f766e"><title>Stunden</title>
-<style>:root{--g:#0f766e;--bg:#f0fdfa;--t:#0f172a}body{font:20px system-ui;margin:0;padding:12px;background:var(--bg);color:var(--t)}
-button,input,select{font:inherit;padding:14px;border-radius:12px;border:2px solid var(--g);margin:4px 0;width:100%;box-sizing:border-box}
-button{background:var(--g);color:#fff;font-weight:600}button.s{background:#fff;color:var(--g)}.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.c{background:#fff;border-radius:16px;padding:14px;margin:10px 0;box-shadow:0 1px 4px #0002}.big{font-size:34px;font-weight:700}.w{background:#fef3c7;border-radius:12px;padding:10px;font-size:17px}
-table{width:100%;border-collapse:collapse;font-size:16px}td,th{padding:6px 3px;border-bottom:1px solid #ddd;text-align:right}td:first-child,th:first-child{text-align:left}.neg{color:#b91c1c}.pos{color:#15803d}</style></head>
-<body><div id="app"></div><script src="core.js"></script><script src="app.js"></script></body></html>
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#FFF8E7">
+  <title>Stunden</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app" class="app-loading">
+    <div class="card" style="max-width:520px;margin:40px auto">
+      <h2>Lädt…</h2>
+      <p class="small" style="margin-top:8px">Einen kleinen Moment bitte.</p>
+    </div>
+  </div>
+  <script src="core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
