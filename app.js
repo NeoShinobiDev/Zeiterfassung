@@ -98,6 +98,27 @@ const go=v=>{V=v;draw();window.scrollTo({top:0,behavior:'smooth'});};
 const back='<button class="secondary back-btn" onclick="go(\'home\')">← Zurück</button>';
 const sg=fmtSigned;
 function esc(s){return String(s??'').replace(/[&<>"']/g, m=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));}
+function toast(msg, kind){
+  let el=document.getElementById('lf-toast');
+  if(!el){
+    el=document.createElement('div');
+    el.id='lf-toast'; el.className='toast'; el.setAttribute('role','status'); el.setAttribute('aria-live','polite');
+    document.body.appendChild(el);
+  }
+  el.textContent=msg;
+  el.dataset.kind=kind==='warn'?'warn':'ok';
+  el.classList.add('show');
+  clearTimeout(toast._timer);
+  toast._timer=setTimeout(()=>el.classList.remove('show'), 3200);
+}
+function updateOnlinePill(){
+  document.querySelectorAll('[data-online-pill]').forEach(el=>{
+    el.textContent=navigator.onLine?'Online':'Offline';
+    el.className='pill '+(navigator.onLine?'ok':'warn');
+  });
+}
+window.addEventListener('online', updateOnlinePill);
+window.addEventListener('offline', updateOnlinePill);
 function dayById(id){return S.days.find(x=>x.id===id);}
 function vacById(id){return S.vac.entries.find(x=>x.id===id);}
 
@@ -116,6 +137,9 @@ function monthKey(d){return (d||isoToday()).slice(0,7);}
 function addMonths(ym,delta){let [y,m]=ym.split('-').map(Number); m+=delta; while(m<1){m+=12;y--;} while(m>12){m-=12;y++;} return `${y}-${String(m).padStart(2,'0')}`;}
 function fmtDateLong(iso){ if(!iso) return ''; const d=new Date(iso+'T12:00'); const days=['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag']; return `${days[d.getDay()]}, ${de(iso)}`; }
 function escAttr(s){return esc(s).replace(/"/g,'&quot;');}
+function fmtDateTime(iso){ if(!iso) return ''; return de(String(iso).slice(0,10))+' '+String(iso).slice(11,16); }
+function lastBackupAt(){ try{ return localStorage.getItem('lf-last-backup')||''; }catch(e){ return ''; } }
+function markBackupNow(){ try{ localStorage.setItem('lf-last-backup', new Date().toISOString()); }catch(e){} }
 
 function ringSVG(r){
   const so=r.so||0, ist=Math.max(0,r.i||0);
@@ -159,7 +183,8 @@ function topbar(){
   const mode = document.documentElement.getAttribute('data-theme')==='mocha' ? 'mocha' : 'light';
   const label = mode==='mocha' ? '☀️ Hell' : '☕ Warm';
   const who = (AUTH && AUTH.username) ? esc(AUTH.username) : '';
-  return `<div class="topbar"><div class="brand"><div class="brand-mark">☕</div><div><div class="brand-name">Stunden & Urlaub</div>${who?`<div class="small" style="margin-top:2px">Angemeldet: ${who}</div>`:''}</div></div><div style="display:flex;gap:8px;align-items:center"><button class="theme-btn" onclick="toggleTheme()">${label}</button>${AUTH?`<button class="theme-btn" onclick="go('account')">Konto</button>`:''}</div></div>`;
+  const online=navigator.onLine;
+  return `<div class="topbar"><div class="brand"><div class="brand-mark">☕</div><div><div class="brand-name">Stunden & Urlaub</div>${who?`<div class="small" style="margin-top:2px">Angemeldet: ${who}</div>`:''}</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><span class="pill ${online?'ok':'warn'}" data-online-pill>${online?'Online':'Offline'}</span><button class="theme-btn" onclick="toggleTheme()" aria-label="Design wechseln">${label}</button>${AUTH?`<button class="theme-btn" onclick="go('account')" aria-label="Konto und Geräte">Konto & Geräte</button>`:''}</div></div>`;
 }
 
 function setting(key){ return !!(S.settings && S.settings[key]); }
@@ -224,6 +249,7 @@ async function authCreate(){
     SESSION={userId:AUTH.userId, username:AUTH.username, loggedIn:true, at:new Date().toISOString()};
     saveSession();
     await afterLogin();
+    toast('Konto angelegt – willkommen!');
   }catch(e){
     console.error(e);
     // only clear session, never delete stored account or app data
@@ -244,13 +270,14 @@ async function authLogin(){
   if(!ok) return showWarn('authMsg',['Benutzername oder Passwort stimmt nicht.']);
   SESSION={userId:AUTH.userId, username:AUTH.username, loggedIn:true, at:new Date().toISOString()};
   saveSession();
-  try{ await afterLogin(); }
+  try{ await afterLogin(); toast('Angemeldet'); }
   catch(e){ console.error(e); clearSession(); showWarn('authMsg',['Anmeldung konnte nicht abgeschlossen werden. Bitte erneut versuchen.']); }
 }
 async function authLogout(){
   clearSession();
   V='home';
   drawAuth();
+  toast('Abgemeldet');
 }
 async function authChangePassword(){
   const cur=$('pw_cur').value||'';
@@ -272,7 +299,7 @@ async function authChangePassword(){
     console.error(e);
     return showWarn('pwMsg',['Passwort wurde nicht geändert (Speicherfehler). Bitte erneut versuchen.']);
   }
-  showWarn('pwMsg',[]); alert('Passwort wurde geändert.');
+  showWarn('pwMsg',[]); toast('Passwort geändert');
   go('account');
 }
 
@@ -283,6 +310,7 @@ async function afterLogin(){
     if(res.migrated) await save();
   }
   ensureThisDevice();
+  await ensureDeviceKeys();
   if(AUTH && !AUTH.deviceId) AUTH.deviceId=S.deviceId;
   if(AUTH) await saveAuth();
   await save();
@@ -314,6 +342,7 @@ function draw(){
         <div class="ring-wrap">
           ${ringSVG(r)}
           <div class="ring-sub">Dieser Monat: <strong>${esc(fmt(r.i))} Std.</strong> gearbeitet</div>
+          <div class="ring-note">${esc(r.so==null?'Für diesen Monat fehlt noch das Soll.':(r.i>r.so?'Du hast dein Monats-Soll bereits überschritten.':`Das sind ${Math.round(Math.min((r.i||0)/r.so,1)*100)} % deines Monats-Solls.`))}</div>
         </div>
       </div>
 
@@ -321,7 +350,7 @@ function draw(){
         <div class="card stat">
           <div class="stat-label"><span class="icon-badge">🧭</span>Gesamtsaldo</div>
           <div class="stat-value ${saldoClass}">${sg(r.saldo)}</div>
-          <div class="stat-note">Über alle Monate zusammen.</div>
+          <div class="stat-note">Über alle Monate. Plus = mehr gearbeitet, Minus = weniger.</div>
         </div>
         <div class="card stat">
           <div class="stat-label"><span class="icon-badge">📊</span>Dieser Monat</div>
@@ -337,9 +366,9 @@ function draw(){
         </div>
       </div>
       ${(()=>{const today=isoToday();
-        const nextClosure=(S.closures||[]).filter(c=>c.date>=today).sort((a,b)=>a.date.localeCompare(b.date))[0];
-        const openRem=(S.reminders||[]).filter(r=>!r.done && r.date).sort((a,b)=>a.date.localeCompare(b.date)|| (a.time||'').localeCompare(b.time||''))[0];
-        const notesCount=(S.notes||[]).length;
+        const nextClosure=(S.closures||[]).filter(c=>!c.deleted && c.date>=today).sort((a,b)=>a.date.localeCompare(b.date))[0];
+        const openRem=(S.reminders||[]).filter(r=>!r.deleted && !r.done && r.date).sort((a,b)=>a.date.localeCompare(b.date)|| (a.time||'').localeCompare(b.time||''))[0];
+        const notesCount=(S.notes||[]).filter(n=>!n.deleted).length;
         const items=[];
         if(nextClosure) items.push(`<div class="mini-row"><div><div style="font-weight:700">🏠 Nächster Schließtag</div><div class="small">${esc(wd(nextClosure.date))} ${esc(de(nextClosure.date))}</div></div><button class="secondary small-btn" style="width:auto" onclick="go('clo')">Öffnen</button></div>`);
         if(setting('showReminders') && openRem) items.push(`<div class="mini-row"><div><div style="font-weight:700">⏰ Nächste Erinnerung</div><div class="small">${esc(de(openRem.date))}${openRem.time?` · ${esc(openRem.time)} Uhr`:''} · ${esc(openRem.title||'Erinnerung')}</div></div><button class="secondary small-btn" style="width:auto" onclick="go('rem')">Öffnen</button></div>`);
@@ -369,7 +398,17 @@ function draw(){
           <button class="tile" onclick="go('settings')"><div class="tile-icon">⚙️</div><div>Ansicht</div><div class="tile-sub">Funktionen an/aus</div></button>
         </div>
       </div>
-      ${(()=>{ if(!setting('showReminders')) return ''; const today=isoToday(); const due=(S.reminders||[]).filter(r=>!r.done && r.date && r.date<=today).sort((a,b)=>a.date.localeCompare(b.date)|| (a.time||'').localeCompare(b.time||'')); if(!due.length) return ''; const r=due[0]; const more=due.length-1; return `<div class="card soft" style="border-color:#F0DFA8"><div style="font-weight:700">⏰ Kleine Erinnerung</div><div class="small" style="margin-top:4px">${esc(de(r.date))}${r.time?` · ${esc(r.time)} Uhr`:''} · ${esc(r.title||'Erinnerung')}${more>0?` <span style="color:var(--muted)">(+${more} weitere)</span>`:''}</div><div style="margin-top:10px"><button class="secondary small-btn" style="width:auto" onclick="go('rem')">Ansehen</button></div></div>`; })()}
+      ${(()=>{ if(!setting('showReminders')) return ''; const today=isoToday(); const due=(S.reminders||[]).filter(r=>!r.deleted && !r.done && r.date && r.date<=today).sort((a,b)=>a.date.localeCompare(b.date)|| (a.time||'').localeCompare(b.time||'')); if(!due.length) return ''; const r=due[0]; const more=due.length-1; return `<div class="card soft" style="border-color:#F0DFA8"><div style="font-weight:700">⏰ Kleine Erinnerung</div><div class="small" style="margin-top:4px">${esc(de(r.date))}${r.time?` · ${esc(r.time)} Uhr`:''} · ${esc(r.title||'Erinnerung')}${more>0?` <span style="color:var(--muted)">(+${more} weitere)</span>`:''}</div><div style="margin-top:10px"><button class="secondary small-btn" style="width:auto" onclick="go('rem')">Ansehen</button></div></div>`; })()}
+      <details class="card details">
+        <summary><strong>So funktioniert's – kurz erklärt</strong><span class="small">Erste Schritte und was wo liegt</span></summary>
+        <ol class="help-steps">
+          <li><strong>Arbeitstag eintragen:</strong> Start, Ende und Pause eingeben – die App rechnet die Stunden automatisch.</li>
+          <li><strong>Urlaub & Schließtage:</strong> Getrennt eintragen. Beides erscheint auch im Kalender.</li>
+          <li><strong>Kontrolle:</strong> Unter „Monatsübersicht“ und „Jahresübersicht“ siehst du Soll, Gearbeitet und Plus/Minus.</li>
+          <li><strong>Sicherheit:</strong> Unter „Datensicherung“ regelmäßig eine Sicherung erstellen. Alles bleibt lokal auf deinem Gerät.</li>
+          <li><strong>Zweites Gerät:</strong> Unter „Konto & Geräte“ verbinden und eine Abgleich-Datei austauschen.</li>
+        </ol>
+      </details>
       <div class="footer-note">Alles bleibt auf diesem Gerät. 💛</div>
     </div>`;
   }
@@ -409,11 +448,17 @@ function draw(){
           <button class="secondary icon-btn" aria-label="Nächster Monat" onclick="shiftMonth(1)" ${mi>=MONTHS.length-1?'disabled':''}>→</button>
         </div>
         <p class="small" style="margin:6px 0 14px">Hier siehst du alle eingetragenen Tage.</p>
+        <div class="summary-row">
+          <div class="summary-item"><span>Soll</span><strong>${r.so==null?'–':esc(fmt(r.so))+' Std.'}</strong></div>
+          <div class="summary-item"><span>Gearbeitet</span><strong>${esc(fmt(r.i))} Std.</strong></div>
+          <div class="summary-item"><span>Plus / Minus</span><strong class="${r.ok?(r.diff<0?'value-neg':(r.diff>0?'value-pos':'')):'value-muted'}">${r.ok?sg(r.diff):'offen'}</strong></div>
+        </div>
         ${d.length?`<div class="stack">${d.map(x=>`<div class="card soft" style="padding:14px">
           <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
             <div><div style="font-weight:700">${esc(wd(x.date))} ${esc(de(x.date))}</div><div class="small">${esc(x.start)}–${esc(x.end)} · Pause ${+x.pause||0} Min</div>${x.note?`<div class="small" style="margin-top:4px">${esc(x.note)}</div>`:''}</div>
             <div style="text-align:right"><div style="font-weight:700;font-size:22px">${fmt(dur(x.start,x.end,x.pause))}</div><button class="secondary small-btn" style="margin-top:8px;width:auto" onclick="editDayId='${esc(x.id)}';go('day')">Bearbeiten</button></div>
           </div></div>`).join('')}</div>`:`<div class="notice">Noch keine Tageseinträge in diesem Monat.${histHint}</div>`}
+        <div class="form-actions" style="margin-top:14px"><button onclick="editDayId=null;go('day')">Weiteren Arbeitstag eintragen</button></div>
         <div class="field" style="margin-top:16px"><label>Sollstunden für diesen Monat</label><input type="text" inputmode="decimal" value="${r.so==null?'':String((r.so/60).toFixed(2)).replace('.',',')}" onchange="setSoll('${m}',this.value)"><div class="helper">Nur ändern, wenn du den richtigen Wert sicher weißt.</div></div>
         ${S.incomplete[m]?'<div class="notice warn" style="margin-top:14px">⚠ Dieser Monat ist als unvollständig markiert und zählt nicht im Saldo.</div>':''}
         <div class="form-actions"><button class="secondary" onclick="toggleIncomplete('${m}')">${S.incomplete[m]?'Als vollständig markieren':'Als unvollständig markieren'}</button></div>
@@ -425,6 +470,7 @@ function draw(){
     a.innerHTML=`<div class="page">${back}
       <div class="card"><h2>Jahresübersicht</h2>
         <p class="small" style="margin:6px 0 14px">Ein ruhiger Blick über alle Monate.</p>
+        <div class="chart-legend" style="margin-top:-4px;margin-bottom:12px"><span class="legend-item"><span class="swatch ist"></span>Gearbeitet</span><span class="legend-item small">Balkenlänge im Vergleich zum Soll</span></div>
         <div class="stack">${R.map(x=>{
           const max=Math.max(x.so||0, x.i||0, 1);
           const soPct=Math.round((x.so||0)/max*100);
@@ -437,7 +483,7 @@ function draw(){
           </div>
           <div class="small" style="margin-top:6px">Soll ${x.so==null?'–':fmt(x.so)} · Ist ${fmt(x.i)} · Saldo ${sg(x.saldo)}</div>
           <div class="mini-bar ${tone}" style="margin-top:10px"><span style="width:${isPct}%;display:block"></span></div>
-          <div class="small" style="margin-top:6px">Ist-Anteil im Vergleich zum Soll</div>
+          <div class="small" style="margin-top:6px">${x.so==null?'Kein Soll hinterlegt.':`${esc(fmt(x.i))} von ${esc(fmt(x.so))} Std. gearbeitet`}</div>
         </div>`;}).join('')}</div>
       </div>
       <div class="card"><h3>Januar 2027 (01.–15.01.)</h3>
@@ -498,7 +544,7 @@ function draw(){
       </div>
 
       <div class="card"><h3>Eingetragene Urlaubstage</h3>
-        ${S.vac.entries.length?`<div class="stack">${S.vac.entries.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>`<div class="card soft" style="padding:14px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><div style="font-weight:700">${esc(de(x.date))}</div><div class="small">${x.type==='zusatz'?'Zusatzurlaub':'Jahresurlaub'}${x.note?` · ${esc(x.note)}`:''}</div></div><div style="display:flex;gap:8px"><button class="secondary small-btn" style="width:auto" onclick="editVacId='${esc(x.id)}';draw()">Bearbeiten</button><button class="secondary small-btn" style="width:auto" onclick="delVac('${esc(x.id)}')">Löschen</button></div></div></div>`).join('')}</div>`:'<div class="notice">Noch keine Urlaubstage eingetragen.</div>'}
+        ${(S.vac.entries||[]).filter(x=>!x.deleted).length?`<div class="stack">${(S.vac.entries||[]).filter(x=>!x.deleted).slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>`<div class="card soft" style="padding:14px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><div style="font-weight:700">${esc(de(x.date))}</div><div class="small">${x.type==='zusatz'?'Zusatzurlaub':'Jahresurlaub'}${x.note?` · ${esc(x.note)}`:''}</div></div><div style="display:flex;gap:8px"><button class="secondary small-btn" style="width:auto" onclick="editVacId='${esc(x.id)}';draw()">Bearbeiten</button><button class="secondary small-btn" style="width:auto" onclick="delVac('${esc(x.id)}')">Löschen</button></div></div></div>`).join('')}</div>`:'<div class="notice">Noch keine Urlaubstage eingetragen.</div>'}
         <div class="helper" style="margin-top:12px">2026: Jahr ${e26.j}, Zusatz ${e26.z}. · 2027: Jahr ${e27.j}, Zusatz ${e27.z}. Urlaubstage dürfen nicht doppelt gebucht werden und nicht auf einen Schließtag fallen.</div>
       </div>
 
@@ -525,7 +571,7 @@ function draw(){
         <p class="small" style="margin:6px 0 14px">Schließtage sind kein Urlaub. Hier wird nur festgehalten, wie ausgefallene Stunden nachgearbeitet wurden.</p>
         <div class="notice">Summe: Ausfall ${fmt(t.ausfall)} Std · vorgearbeitet ${fmt(t.vor)} Std · ausgeglichen ${fmt(t.ausgl)} Std · noch nachzuarbeiten ${fmt(t.rest)} Std${t.offen?` · ${t.offen} Tag(e) ohne Ausfall-Angabe`:''}</div>
       </div>
-      ${S.closures.slice().sort((a,b)=>a.date.localeCompare(b.date)).map((x)=>{const r=closureRemaining(x); return `<div class="card"><div style="font-weight:700;margin-bottom:10px">${esc(wd(x.date))} ${esc(de(x.date))}</div>
+      ${(S.closures||[]).filter(x=>!x.deleted).slice().sort((a,b)=>a.date.localeCompare(b.date)).map((x)=>{const r=closureRemaining(x); return `<div class="card"><div style="font-weight:700;margin-bottom:10px">${esc(wd(x.date))} ${esc(de(x.date))}</div>
         <div class="form-grid">
           <div class="field"><label>Ausgefallene Soll-Stunden</label><input type="text" inputmode="decimal" value="${r.ausfall==null?'':String((r.ausfall/60).toFixed(2)).replace('.',',')}" onchange="setClosure('${x.id}','ausfall',this.value)"></div>
           <div class="field"><label>Vorgearbeitet (Stunden)</label><input type="text" inputmode="decimal" value="${String((r.vor/60).toFixed(2)).replace('.',',')}" onchange="setClosure('${x.id}','vor',this.value)"></div>
@@ -602,8 +648,8 @@ function draw(){
 
   if(V=='notes'){
     if(!setting('showNotes')){ go('home'); return; }
-    const list=(S.notes||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'') || (b.updatedAt||'').localeCompare(a.updatedAt||''));
-    const editing = editNoteId ? S.notes.find(n=>n.id===editNoteId) : null;
+    const list=(S.notes||[]).filter(n=>!n.deleted).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'') || (b.updatedAt||'').localeCompare(a.updatedAt||''));
+    const editing = editNoteId ? S.notes.find(n=>n.id===editNoteId && !n.deleted) : null;
     a.innerHTML=`<div class="page">${back}
       <div class="card"><h2>Notizen</h2>
         <p class="small" style="margin:6px 0 14px">Kleine Gedanken, Merksätze oder Infos – ganz einfach festhalten.</p>
@@ -627,8 +673,8 @@ function draw(){
 
   if(V=='rem'){
     if(!setting('showReminders')){ go('home'); return; }
-    const list=(S.reminders||[]).slice().sort((a,b)=> (a.done===b.done?0:(a.done?1:-1)) || (a.date||'9999').localeCompare(b.date||'9999') || (a.time||'').localeCompare(b.time||''));
-    const editing = editRemId ? S.reminders.find(r=>r.id===editRemId) : null;
+    const list=(S.reminders||[]).filter(r=>!r.deleted).slice().sort((a,b)=> (a.done===b.done?0:(a.done?1:-1)) || (a.date||'9999').localeCompare(b.date||'9999') || (a.time||'').localeCompare(b.time||''));
+    const editing = editRemId ? S.reminders.find(r=>r.id===editRemId && !r.deleted) : null;
     a.innerHTML=`<div class="page">${back}
       <div class="card"><h2>Erinnerungen</h2>
         <p class="small" style="margin:6px 0 14px">Kleine Erinnerungen für dich. Die App zeigt sie hier an (ohne Push-Benachrichtigung, ganz offline).</p>
@@ -677,52 +723,135 @@ function draw(){
         </div>
         <div class="notice" style="margin-top:14px">Hinweis: Auf iPhone/iPad können Web-Apps Erinnerungen nicht zuverlässig als Hintergrund-Wecker auslösen. Die App zeigt fällige Erinnerungen beim Öffnen an.</div>
       </div>
+      <div class="card"><div class="section-title">Darstellung</div>
+        <div class="row-top"><div><div class="row-title">Farben</div><div class="row-meta">Warm ist der Standard. Hell ist ruhiger und kontrastreicher.</div></div><button class="secondary small-btn" style="width:auto" onclick="toggleTheme()">${document.documentElement.getAttribute('data-theme')==='mocha'?'☀️ Auf Hell wechseln':'☕ Auf Warm wechseln'}</button></div>
+      </div>
+      <div class="card"><div class="row-top"><div><div class="row-title">Konto & Geräte</div><div class="row-meta">Anmeldung, zweites Gerät verbinden und Daten abgleichen.</div></div><button class="secondary small-btn" style="width:auto" onclick="go('account')">Öffnen</button></div></div>
     </div>`;
   }
 
   if(V=='account'){
     ensureThisDevice();
     const dev = S.devices.find(d=>d.id===currentDeviceId()) || S.devices[0];
+    const peers = (S.devices||[]).filter(d=>d.id!==currentDeviceId());
+    const running = !!(S.sync&&S.sync.running);
+    const helper = (S.sync&&S.sync.lanHelperUrl)||'';
+    const lastSync = S.sync&&S.sync.lastSyncAt ? de((S.sync.lastSyncAt||'').slice(0,10))+' '+ (S.sync.lastSyncAt||'').slice(11,16) : 'noch keiner';
     a.innerHTML=`<div class="page">${back}
-      <div class="card"><h2>Konto</h2>
-        <div class="notice"><div class="notice-title">Angemeldet als ${esc(AUTH.username||'')}</div><div class="small" style="margin-top:4px">Lokales Konto auf diesem Gerät. Keine Cloud, keine externen Dienste.</div></div>
-        <div class="form-actions"><button class="secondary" onclick="authLogout()">Abmelden</button></div>
+      <div class="greeting" style="padding:2px 4px"><h1>Konto & Geräte</h1><p class="date">Alles bleibt auf deinen Geräten – ohne Cloud.</p></div>
+
+      <div class="card">
+        <div class="row-top">
+          <div><div class="section-title" style="margin-bottom:4px">Angemeldet als ${esc(AUTH.username||'')}</div><div class="small">Lokales Konto auf diesem Gerät. Das Passwort schützt den Zugang, verschlüsselt aber nicht die gesamten App-Daten.</div></div>
+          <button class="secondary small-btn" style="width:auto" onclick="authLogout()">Abmelden</button>
+        </div>
       </div>
 
-      <div class="card"><h3>Passwort ändern</h3>
+      <details class="card details">
+        <summary><strong>Passwort ändern</strong><span class="small">Nur wenn du es wirklich ändern möchtest</span></summary>
         <div class="field"><label>Aktuelles Passwort</label><input id=pw_cur type="password" autocomplete="current-password"></div>
         <div class="field"><label>Neues Passwort</label><input id=pw_new type="password" autocomplete="new-password"></div>
         <div class="field"><label>Neues Passwort wiederholen</label><input id=pw_new2 type="password" autocomplete="new-password"></div>
         <div id=pwMsg></div>
         <div class="form-actions"><button onclick="authChangePassword()">Passwort speichern</button></div>
+      </details>
+
+      <div class="card">
+        <div class="section-title">Dieses Gerät</div>
+        <div class="small">Gib ihm einen Namen, den du wiedererkennst (z. B. „iPad Mama“).</div>
+        <div class="field" style="margin-top:10px"><label>Name dieses Geräts</label><input id=devName value="${esc(dev?.name||deviceGuessName())}"></div>
+        <div class="form-actions" style="margin-top:8px"><button class="secondary" onclick="saveDeviceName()">Namen speichern</button></div>
+        <div class="row-meta" style="margin-top:12px">Status: <span class="pill ok">Bereit</span> <span class="pill ${navigator.onLine?'ok':'warn'}" data-online-pill>${navigator.onLine?'Online':'Offline'}</span> · Letzter Abgleich: ${esc(lastSync)}</div>
+        <details class="details"><summary>Technische Details</summary>
+          <div class="small mono" style="margin-top:8px">Geräte-ID: ${esc(dev?.id||'')}</div>
+          ${dev?.fingerprint?`<div class="small mono" style="margin-top:4px">Schlüssel-Fingerabdruck: ${esc(dev.fingerprint)}</div>`:''}
+          <div class="small" style="margin-top:6px">Diese Angaben brauchst du normalerweise nicht. Sie helfen nur beim Prüfen der Verbindung.</div>
+        </details>
       </div>
 
-      <div class="card"><h3>Geräte (Vorbereitung)</h3>
-        <p class="small" style="margin:6px 0 14px">Dieses Gerät ist lokal registriert. Die eigentliche Kopplung/Synchronisierung wird im nächsten Schritt umgesetzt.</p>
-        ${dev?`<div class="card soft" style="padding:14px">
-          <div style="font-weight:700">${esc(dev.name||'Dieses Gerät')}</div>
-          <div class="small" style="margin-top:4px">${esc(dev.type||'Gerät')} · ${esc(dev.os||'Unbekannt')}</div>
-          <div class="small" style="margin-top:4px">Geräte-ID: <span style="word-break:break-all">${esc(dev.id||'')}</span></div>
-          <div class="small" style="margin-top:4px">Zuletzt gesehen: ${esc(de((dev.lastSeenAt||'').slice(0,10)))} ${(dev.lastSeenAt||'').slice(11,16)}</div>
-          <div class="small" style="margin-top:4px">Letzte Synchronisierung: noch keine (wird später eingerichtet)</div>
-          <div style="margin-top:10px"><span class="pill ok">Dieses Gerät</span></div>
-        </div>`:''}
-        <div class="notice" style="margin-top:14px">Nächster Schritt (noch nicht aktiv): Gerät hinzufügen per QR-Code/Kopplungscode und sichere lokale Synchronisierung.</div>
+      <div class="card">
+        <div class="section-title">Gerät verbinden</div>
+        <p class="small" style="margin:6px 0 12px">Du brauchst beide Geräte einmal kurz nebeneinander. Danach merkt sich die App die Verbindung. Der Code enthält keine Passwörter und keine privaten Schlüssel.</p>
+        <div class="inline-actions">
+          <button onclick="createPairingOffer()">Verbindungscode erzeugen</button>
+          <button class="secondary" onclick="showPairImport()">Code eingeben/scannen</button>
+        </div>
+        <ol class="steps" style="margin-top:16px">
+          <li><span class="step-num">1</span><div><strong>Auf dem ersten Gerät: Code erzeugen</strong><p class="small">Tippe dort auf „Verbindungscode erzeugen“.</p></div></li>
+          <li><span class="step-num">2</span><div><strong>Auf dem zweiten Gerät: Code scannen</strong><p class="small">Tippe dort auf „Code eingeben/scannen“ und scanne den QR-Code oder füge den Code ein.</p></div></li>
+          <li><span class="step-num">3</span><div><strong>Antwort-Code zurückgeben</strong><p class="small">Das zweite Gerät zeigt einen Antwort-Code. Gib ihn auf dem ersten Gerät wieder über „Code eingeben/scannen“ ein.</p></div></li>
+        </ol>
+        <div id=pairBox style="margin-top:12px"></div>
+        <details class="details"><summary>Was passiert technisch?</summary><p class="small">Die Geräte tauschen einmalig öffentliche Schlüssel aus und prüfen sich gegenseitig. Private Schlüssel verlassen das Gerät nie. Abgleich-Dateien werden danach verschlüsselt und signiert.</p></details>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Daten abgleichen</div>
+        <p class="small" style="margin:6px 0 12px">Wähle den einfachen Weg: Eine Abgleich-Datei wird erstellt und über AirDrop, „Dateien“ oder USB zum anderen Gerät gebracht. Dort wird sie eingespielt. Beide Geräte behalten ihre Daten; Änderungen werden zusammengeführt.</p>
+        <div class="form-actions">
+          <button onclick="exportSyncPackage()">Abgleich-Datei senden</button>
+          <button class="secondary" onclick="$('syncImport').click()">Abgleich-Datei empfangen</button>
+          <input id=syncImport type=file accept=".json,application/json" style="display:none" onchange="importSyncPackage(this)">
+        </div>
+        <div class="helper" style="margin-top:8px">Löschungen werden mitgenommen. Bei Konflikten gewinnt die neuere Änderung; gleiche Zeitstempel erzeugen eine Konfliktkopie statt Datenverlust.</div>
+        <div id=syncMsg style="margin-top:10px"></div>
+
+        <details class="details" style="margin-top:12px">
+          <summary>Automatisch im eigenen WLAN (optional)</summary>
+          <p class="small" style="margin-top:8px">Auf dem Fedora-PC einmal <code>node sync-helper/server.js</code> starten. Dann hier die angezeigte Adresse eintragen. Der Helfer läuft nur in deinem eigenen Netzwerk. Eine ausführliche Anleitung steht in <a href="sync-helper/README.md" target="_blank" rel="noopener">sync-helper/README.md</a>.</p>
+          <div class="field"><label>Adresse des WLAN-Helfers</label><input id=lanUrl placeholder="http://192.168.1.20:8765" value="${esc(helper)}"><div class="helper">Die App versucht beim Öffnen automatisch einen Abgleich, solange der Helfer erreichbar ist. Eine geschlossene iPhone-App kann nicht im Hintergrund suchen.</div></div>
+          <div class="inline-actions" style="margin-top:10px">
+            <button class="secondary" onclick="saveLanHelper()">Adresse speichern</button>
+            <button class="secondary" onclick="syncViaLanHelper()">Jetzt abgleichen</button>
+            <button class="secondary" onclick="checkSyncStatus()">Status prüfen</button>
+          </div>
+          <div class="notice warn" style="margin-top:10px"><div class="notice-title">Wichtig bei installierter HTTPS-App</div><div class="small">Eine HTTPS-App darf keine unverschlüsselte LAN-Adresse aufrufen. Nutze dann HTTPS für den Helfer oder die Abgleich-Datei. Details stehen in der README.</div></div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Verbundene Geräte</div>
+        ${peers.length?`<div class="stack">${peers.map(d=>{
+          const ps=peerStatus(d.id);
+          const seen=ps.lastSeenAt||ps.lastPostAt||null;
+          const reach = running ? 'Abgleich läuft' : ps.reachable===true ? 'erreichbar' : seen ? 'zuletzt gesehen' : 'noch nicht geprüft';
+          const reachClass = running ? '' : (ps.reachable===true?'ok':(ps.lastError?'warn':''));
+          const sync = d.lastSyncAt ? fmtDateTime(d.lastSyncAt) : 'noch keiner';
+          const err = ps.lastError||d.lastError;
+          return `<div class="card soft" style="padding:14px">
+            <div class="row-top"><div><div class="row-title">${esc(d.name||'Gerät')}</div><div class="row-meta">${esc(d.type||'Gerät')} · ${esc(d.os||'Unbekannt')}</div></div><span class="pill ${reachClass}">${esc(reach)}</span></div>
+            <div class="row-meta" style="margin-top:8px">Kopplung: ${d.trusted?'vertrauenswürdig':'nicht gekoppelt'} · Letzter Abgleich: ${esc(sync)}</div>
+            ${seen?`<div class="row-meta">Zuletzt gesehen: ${esc(fmtDateTime(seen))}${ps.queued?` · ${ps.queued} Paket(e) warten`:''}</div>`:''}
+            ${err?`<div class="notice warn" style="margin-top:8px">Letzter Fehler: ${esc(err)}</div>`:''}
+            <div class="inline-actions" style="margin-top:10px">
+              <button class="secondary small-btn" onclick="exportSyncPackageFor('${esc(d.id)}')">Datei senden</button>
+              <button class="secondary small-btn" onclick="renameDevice('${esc(d.id)}')">Umbenennen</button>
+              <button class="secondary small-btn danger-text" onclick="removeDevice('${esc(d.id)}')">Entfernen</button>
+            </div>
+            <details class="details"><summary>Technische Details</summary><div class="small mono" style="margin-top:6px">ID: ${esc(d.id)}</div>${d.fingerprint?`<div class="small mono" style="margin-top:4px">Fingerabdruck: ${esc(d.fingerprint)}</div>`:''}</details>
+          </div>`;
+        }).join('')}</div>`:`<div class="notice"><div class="notice-title">Noch kein zweites Gerät verbunden.</div><div class="small" style="margin-top:4px">Erzeuge oben einen Verbindungscode und scanne ihn auf dem anderen Gerät.</div></div>`}
+        <details class="details" style="margin-top:12px"><summary>Was die Status bedeuten</summary>
+          <div class="small" style="margin-top:8px"><strong>Gekoppelt:</strong> Die Geräte kennen sich und dürfen Daten austauschen. <strong>Erreichbar:</strong> Das Gerät war in den letzten 10 Minuten beim WLAN-Helfer (Paket abgelegt oder abgeholt). <strong>Abgleich:</strong> Die Daten wurden tatsächlich zusammengeführt. Eine Kopplung allein bedeutet nicht, dass gerade eine Verbindung besteht – ohne geöffnete App gibt es keinen Live-Kontakt.</div>
+        </details>
       </div>
     </div>`;
   }
 
   if(V=='bak'){
+    const lb=lastBackupAt();
     a.innerHTML=`<div class="page">${back}
       <div class="card"><h2>Datensicherung</h2>
-        <div class="notice warn" style="margin-top:12px"><div class="notice-title">Deine Daten liegen nur auf diesem Gerät.</div>Ohne Backup können sie bei Verlust oder Zurücksetzen des Geräts verloren gehen. Bitte regelmäßig sichern.</div>
+        <div class="notice warn" style="margin-top:12px"><div class="notice-title">Deine Daten liegen nur auf diesem Gerät.</div>Ohne Sicherung können sie bei Verlust oder Zurücksetzen des Geräts verloren gehen. Bitte regelmäßig sichern – am besten einmal im Monat.</div>
+        <div class="row-meta" style="margin-top:10px">Zuletzt auf diesem Gerät gesichert: <strong>${lb?esc(fmtDateTime(lb)):'noch nicht'}</strong></div>
         <div class="form-actions">
-          <button onclick="ex('json')">Backup speichern (JSON)</button>
-          <button class="secondary" onclick="ex('csv')">Export für Excel (CSV)</button>
+          <button onclick="ex('json')">Sicherung erstellen (JSON)</button>
+          <button class="secondary" onclick="ex('csv')">Für Excel exportieren (CSV)</button>
         </div>
+        <div class="helper" style="margin-top:10px">Die JSON-Datei ist die vollständige Sicherung. Die CSV-Datei ist nur zum Ansehen in Excel gedacht.</div>
       </div>
-      <div class="card"><h3>Backup wiederherstellen</h3>
-        <p class="small" style="margin-bottom:10px">Damit werden die aktuellen Daten auf diesem Gerät ersetzt. Vorher wird automatisch ein Sicherheits-Backup angelegt.</p>
+      <div class="card"><h3>Sicherung zurückspielen</h3>
+        <p class="small" style="margin-bottom:10px">Damit werden die aktuellen Daten auf diesem Gerät ersetzt. Vorher wird automatisch eine Sicherheitskopie angelegt. Die Geräte-Verbindung dieses Geräts bleibt erhalten.</p>
         <input type=file accept=".json,application/json" onchange="im(this)">
       </div>
     </div>`;
@@ -774,13 +903,13 @@ async function sd(){
   } else {
     S.days.push({id:uid(), ...entry, updatedAt:new Date().toISOString()});
   }
-  await save(); editDayId=null; go('home');
+  await save(); editDayId=null; go('home'); toast('Arbeitstag gespeichert');
 }
 async function delDay(){
   if(!editDayId) return;
   if(!confirm('Diesen Arbeitstag wirklich löschen?')) return;
-  S.days=S.days.filter(x=>x.id!==editDayId);
-  await save(); editDayId=null; go('month');
+  const d=dayById(editDayId); if(d){ markDeleted(d); }
+  await save(); editDayId=null; go('month'); toast('Arbeitstag gelöscht');
 }
 
 // Month/year handlers
@@ -807,14 +936,15 @@ async function saveVac(){
   if(!entry.date) return alert('Bitte ein Datum auswählen.');
   const conflicts=validateVacEntry(S, entry, editVacId);
   if(conflicts.length) return showWarn('vacWarn', conflicts);
+  const wasEdit=!!editVacId;
   if(editVacId){ Object.assign(vacById(editVacId), entry, {updatedAt:new Date().toISOString()}); editVacId=null; }
   else { S.vac.entries.push({id:uid(), ...entry, updatedAt:new Date().toISOString()}); }
-  await save(); draw();
+  await save(); draw(); toast(wasEdit?'Urlaubseintrag geändert':'Urlaubstag hinzugefügt');
 }
 async function delVac(id){
   if(!confirm('Diesen Urlaubseintrag wirklich löschen?')) return;
-  S.vac.entries=S.vac.entries.filter(x=>x.id!==id);
-  await save(); draw();
+  const e=vacById(id); if(e){ markDeleted(e); }
+  await save(); draw(); toast('Urlaubseintrag gelöscht');
 }
 async function setExit(field, val, isText){
   if(isText){ S.exit[field]=val; }
@@ -834,7 +964,7 @@ async function addClosure(){
   if(conflicts.length) return showWarn('cloWarn', conflicts);
   S.closures.push(entry);
   S.closures.sort((a,b)=>a.date.localeCompare(b.date));
-  await save(); draw();
+  await save(); draw(); toast('Schließtag hinzugefügt');
 }
 async function setClosure(id, field, val, isText){
   const c=S.closures.find(x=>x.id===id); if(!c) return;
@@ -849,8 +979,8 @@ async function setClosure(id, field, val, isText){
 }
 async function delClosure(id){
   if(!confirm('Diesen Schließtag wirklich löschen?')) return;
-  S.closures=S.closures.filter(x=>x.id!==id);
-  await save(); draw();
+  const c=S.closures.find(x=>x.id===id); if(c){ markDeleted(c); }
+  await save(); draw(); toast('Schließtag gelöscht');
 }
 
 // Calendar / notes / reminders
@@ -863,17 +993,17 @@ async function saveNote(){
   if(!entry.title && !entry.text) return alert('Bitte eine kleine Notiz eingeben.');
   if(editNoteId){ Object.assign(S.notes.find(x=>x.id===editNoteId), entry, {updatedAt:new Date().toISOString()}); editNoteId=null; }
   else S.notes.push({id:uid(), ...entry, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()});
-  await save(); draw();
+  await save(); draw(); toast('Notiz gespeichert');
 }
-async function delNote(id){ if(!confirm('Diese Notiz wirklich löschen?')) return; S.notes=S.notes.filter(x=>x.id!==id); await save(); draw(); }
+async function delNote(id){ if(!confirm('Diese Notiz wirklich löschen?')) return; const n=S.notes.find(x=>x.id===id); if(n){ markDeleted(n); } await save(); draw(); toast('Notiz gelöscht'); }
 async function saveRem(){
   const entry={date:$('rd').value||'', time:$('rt').value||'', title:$('rti').value.trim(), note:$('rn').value.trim(), done:!!(editRemId && (S.reminders.find(x=>x.id===editRemId)||{}).done)};
   if(!entry.title) return alert('Bitte einen kurzen Titel für die Erinnerung eingeben.');
   if(editRemId){ Object.assign(S.reminders.find(x=>x.id===editRemId), {...entry, updatedAt:new Date().toISOString()}); editRemId=null; }
   else S.reminders.push({id:uid(), ...entry, done:false, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()});
-  await save(); draw();
+  await save(); draw(); toast('Erinnerung gespeichert');
 }
-async function delRem(id){ if(!confirm('Diese Erinnerung wirklich löschen?')) return; S.reminders=S.reminders.filter(x=>x.id!==id); await save(); draw(); }
+async function delRem(id){ if(!confirm('Diese Erinnerung wirklich löschen?')) return; const r=S.reminders.find(x=>x.id===id); if(r){ markDeleted(r); } await save(); draw(); toast('Erinnerung gelöscht'); }
 async function toggleRemDone(id){ const r=S.reminders.find(x=>x.id===id); if(!r) return; r.done=!r.done; r.updatedAt=new Date().toISOString(); await save(); draw(); }
 
 // Backup / export
@@ -884,9 +1014,470 @@ function dl(name, text, mime){
   setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
 }
 function ex(kind){
-  if(kind==='json') dl('stunden-backup.json', JSON.stringify(S,null,2), 'application/json');
-  else dl('stunden-export.csv', toCSV(S), 'text/csv;charset=utf-8');
+  if(kind==='json'){ dl('stunden-backup.json', JSON.stringify(S,null,2), 'application/json'); markBackupNow(); toast('Sicherung gespeichert'); }
+  else { dl('stunden-export.csv', toCSV(S), 'text/csv;charset=utf-8'); toast('CSV-Export gespeichert'); }
 }
+
+function b64urlEncode(str){ return btoa(unescape(encodeURIComponent(str))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function b64urlDecode(str){ str=str.replace(/-/g,'+').replace(/_/g,'/'); while(str.length%4) str+='='; return decodeURIComponent(escape(atob(str))); }
+
+async function saveDeviceName(){
+  const dev=ensureThisDevice();
+  const name=($('devName').value||'').trim()||deviceGuessName();
+  dev.name=name; dev.lastSeenAt=new Date().toISOString();
+  await save(); draw(); toast('Gerätename gespeichert');
+}
+async function renameDevice(id){
+  const d=(S.devices||[]).find(x=>x.id===id); if(!d) return;
+  const name=prompt('Neuer Gerätename:', d.name||'Gerät'); if(name==null) return;
+  d.name=name.trim()||d.name; await save(); draw(); toast('Gerät umbenannt');
+}
+async function removeDevice(id){
+  if(id===currentDeviceId()) return alert('Dieses Gerät kann hier nicht entfernt werden.');
+  if(!confirm('Dieses Gerät wirklich entfernen? (Keine Daten werden gelöscht)')) return;
+  S.devices=(S.devices||[]).filter(d=>d.id!==id); await save(); draw(); toast('Gerät entfernt');
+}
+
+let KEYS=null;
+async function ensureDeviceKeys(){
+  if(KEYS) return KEYS;
+  KEYS = await idbGet('device_keys') || null;
+  if(!KEYS){
+    KEYS = await generateDeviceKeys();
+    await idbPut('device_keys', KEYS);
+  }
+  const dev=ensureThisDevice();
+  const fp=await keyFingerprint(KEYS.identity.publicKey);
+  if(!dev.fingerprint || dev.fingerprint!==fp || !dev.identityKey || !dev.ecdhKey){
+    dev.fingerprint=fp;
+    // Public keys are safe to store in the synced state; private keys stay in IndexedDB.
+    dev.identityKey=KEYS.identity.publicKey;
+    dev.ecdhKey=KEYS.ecdh.publicKey;
+    await save();
+  }
+  return KEYS;
+}
+
+function qrSvg(text){
+  try{
+    const qr=qrcode(0,'M'); qr.addData(text); qr.make();
+    return qr.createSvgTag({cellSize:4, margin:4, alt:'Kopplungscode'});
+  }catch(e){ return ''; }
+}
+function renderQrBox(text, hint){
+  const svg=qrSvg(text);
+  return `<div class="qr-wrap">${svg}</div>
+  <div class="small" style="margin:6px 0">${esc(hint||'QR-Code mit der Kamera des anderen Geräts scannen oder Code kopieren.')}</div>
+  <textarea id=pairCodeOut rows="5" style="min-height:100px;resize:vertical">${esc(text)}</textarea>
+  <div class="form-actions" style="margin-top:8px"><button class="secondary" onclick="copyPairCode()">Code kopieren</button><button class="secondary" onclick="dl('kopplung-code.txt', $('pairCodeOut').value, 'text/plain')">Als Datei speichern</button></div>`;
+}
+async function copyPairCode(){ const el=$('pairCodeOut'); if(!el) return; try{ await navigator.clipboard.writeText(el.value); toast('Code kopiert'); }catch(e){ el.select(); document.execCommand('copy'); toast('Code kopiert'); } }
+
+async function signedPairPayload(type, extra){
+  const keys=await ensureDeviceKeys();
+  const dev=ensureThisDevice();
+  const payload=Object.assign({type, v:2, app:'stunden-tracker', createdAt:new Date().toISOString(), expiresAt:new Date(Date.now()+15*60*1000).toISOString(), nonce:uid(), device:{id:dev.id,name:dev.name,type:dev.type,os:dev.os}, identityKey:keys.identity.publicKey, ecdhKey:keys.ecdh.publicKey}, extra||{});
+  const sig=await signPayload(keys,payload);
+  return {payload,sig,code:b64urlEncode(JSON.stringify({p:payload,s:sig}))};
+}
+
+async function createPairingOffer(){
+  await ensureDeviceKeys();
+  const offer=await signedPairPayload('pair-offer');
+  S.sync=S.sync||{}; S.sync.pendingOffer={nonce:offer.payload.nonce, createdAt:offer.payload.createdAt, expiresAt:offer.payload.expiresAt};
+  await save();
+  $('pairBox').innerHTML = `<div class="notice"><div class="notice-title">Kopplungscode (Gerät A)</div><div class="small" style="margin-top:4px">Auf Gerät B scannen/einfügen. Gültig 15 Minuten. Der Code enthält keine Passwörter oder privaten Schlüssel.</div></div>` + renderQrBox(offer.code);
+}
+
+function showPairImport(){
+  const canScan = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (typeof jsQR==='function' || 'BarcodeDetector' in window));
+  $('pairBox').innerHTML = `<div class="notice"><div class="notice-title">Kopplungscode eingeben / scannen</div><div class="small" style="margin-top:4px">Füge den Code vom anderen Gerät ein oder scanne den QR-Code.</div></div>
+  <div class="field" style="margin-top:10px"><label>Kopplungscode</label><textarea id=pairCodeIn rows="5" style="min-height:100px;resize:vertical" placeholder="Code hier einfügen"></textarea></div>
+  <div class="form-actions"><button onclick="acceptPairCode()">Code prüfen & Gerät registrieren</button>
+  ${canScan?'<button class="secondary" onclick="scanQrCode()">QR scannen</button>':''}
+  <button class="secondary" onclick="$('pairFile').click()">Code-Datei laden</button><input id=pairFile type=file accept=".txt,.json,text/plain,application/json" style="display:none" onchange="loadPairFile(this)"></div>
+  <div id=pairScanBox style="margin-top:10px"></div>
+  <div id=pairImportMsg></div>`;
+}
+function loadPairFile(input){
+  const f=input.files[0]; if(!f) return; const r=new FileReader(); r.onload=()=>{ const t=String(r.result||'').trim(); const el=$('pairCodeIn'); if(el) el.value=t; input.value=''; }; r.readAsText(f);
+}
+async function scanQrCode(){
+  const hasNative = ('BarcodeDetector' in window);
+  const hasJs = (typeof jsQR==='function');
+  if(!hasNative && !hasJs) return alert('QR-Scan wird von diesem Browser nicht unterstützt. Bitte Code einfügen oder Datei laden.');
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return alert('Kamera-Zugriff ist hier nicht verfügbar. Bitte Code einfügen.');
+  let stream;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    const box=$('pairScanBox');
+    box.innerHTML='<video id=pairVideo playsinline autoplay muted style="width:100%;max-width:420px;border-radius:16px;background:#000"></video><div class="small" style="margin-top:6px">QR-Code in die Kamera halten …</div><canvas id=pairCanvas style="display:none"></canvas>';
+    const video=$('pairVideo'); video.srcObject=stream; await video.play().catch(()=>{});
+    const detector=hasNative ? new BarcodeDetector({formats:['qr_code']}) : null;
+    const canvas=$('pairCanvas'); const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    const found=await new Promise(resolve=>{
+      const timer=setTimeout(()=>resolve(null),20000);
+      const tick=async()=>{
+        if(video.readyState>=2 && video.videoWidth){
+          try{
+            let value=null;
+            if(detector){ const codes=await detector.detect(video); if(codes && codes.length) value=codes[0].rawValue; }
+            if(!value && hasJs){
+              const w=video.videoWidth, h=video.videoHeight;
+              const scale=Math.min(1, 800/Math.max(w,h));
+              canvas.width=Math.max(1,Math.round(w*scale)); canvas.height=Math.max(1,Math.round(h*scale));
+              ctx.drawImage(video,0,0,canvas.width,canvas.height);
+              const img=ctx.getImageData(0,0,canvas.width,canvas.height);
+              const code=jsQR(img.data,img.width,img.height,{inversionAttempts:'dontInvert'});
+              if(code && code.data) value=code.data;
+            }
+            if(value){ clearTimeout(timer); resolve(value); return; }
+          }catch(e){}
+        }
+        setTimeout(tick,300);
+      };
+      tick();
+    });
+    stream.getTracks().forEach(t=>t.stop()); box.innerHTML='';
+    if(found){ $('pairCodeIn').value=found; await acceptPairCode(); }
+    else alert('Kein QR-Code erkannt. Bitte Code einfügen oder erneut versuchen.');
+  }catch(e){
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    const box=$('pairScanBox'); if(box) box.innerHTML='';
+    alert('QR-Scan nicht möglich (Kamera/Berechtigung). Bitte Code einfügen oder Datei laden.');
+  }
+}
+
+async function acceptPairCode(){
+  const raw=($('pairCodeIn').value||'').trim(); if(!raw) return alert('Bitte Kopplungscode einfügen.');
+  let p, sig;
+  try{
+    const decoded=JSON.parse(b64urlDecode(raw));
+    p=decoded.p; sig=decoded.s;
+  }catch(e){ return alert('Code konnte nicht gelesen werden.'); }
+  const issue=pairingTokenIssue(p, (S.sync&&S.sync.usedPairNonces)||[]);
+  if(issue) return alert(issue);
+  if(p.type!=='pair-offer' && p.type!=='pair-response') return alert('Unbekannter Code-Typ.');
+  const ok=await verifyPayload(p.identityKey, p, sig);
+  if(!ok) return alert('Signatur des Kopplungscodes ist ungültig. Der Code wurde verändert oder ist beschädigt.');
+  await ensureDeviceKeys();
+  if(p.device.id===S.deviceId) return alert('Das ist der Code dieses Geräts.');
+  if(p.type==='pair-offer'){
+    consumePairingNonce(S,p.nonce);
+    await upsertTrustedDevice(p.device, p.identityKey, p.ecdhKey, 'offer');
+    const response=await signedPairPayload('pair-response', {inReplyTo:p.nonce, accepted:true});
+    consumePairingNonce(S,response.payload.nonce);
+    await save();
+    $('pairBox').innerHTML = `<div class="notice success"><div class="notice-title">Gerät registriert ✅</div><div class="small" style="margin-top:4px">„${esc(p.device.name||'Gerät')}“ ist jetzt vertrauenswürdig. Jetzt den Antwort-Code auf dem anderen Gerät einfügen.</div></div>` + renderQrBox(response.code, 'Antwort-Code auf Gerät A scannen/einfügen.');
+    toast('Gerät registriert – Antwort-Code weitergeben');
+  } else {
+    const pending=S.sync&&S.sync.pendingOffer;
+    if(!pending || !p.inReplyTo || pending.nonce!==p.inReplyTo) return alert('Es gibt keine passende offene Kopplung. Bitte auf Gerät A einen neuen Kopplungscode erstellen.');
+    consumePairingNonce(S,p.nonce);
+    await upsertTrustedDevice(p.device, p.identityKey, p.ecdhKey, 'response');
+    S.sync.pendingOffer=null;
+    await save();
+    $('pairBox').innerHTML = `<div class="notice success"><div class="notice-title">Kopplung abgeschlossen ✅</div><div class="small" style="margin-top:4px">„${esc(p.device.name||'Gerät')}“ ist vertrauenswürdig registriert. Abgleich-Dateien sind ab jetzt signiert und verschlüsselt.</div></div>`;
+    toast('Gerät erfolgreich verbunden');
+  }
+}
+async function upsertTrustedDevice(dev, identityKey, ecdhKey, via){
+  S.devices=Array.isArray(S.devices)?S.devices:[];
+  ensureThisDevice();
+  if(dev.id===S.deviceId) return;
+  let d=S.devices.find(x=>x.id===dev.id);
+  if(!d){ d={id:dev.id,name:dev.name||'Gerät',type:dev.type||'Unbekannt',os:dev.os||'Unbekannt',createdAt:new Date().toISOString(),lastSeenAt:null,lastSyncAt:null,trusted:false,status:'Registriert'}; S.devices.push(d); }
+  d.name=d.name||dev.name||'Gerät'; d.type=dev.type||d.type; d.os=dev.os||d.os;
+  d.identityKey=identityKey; d.ecdhKey=ecdhKey; d.fingerprint=await keyFingerprint(identityKey);
+  d.trusted=true; d.status='Registriert (vertrauenswürdig)'; d.lastSeenAt=new Date().toISOString(); d.pairedVia=via; d.pairedAt=d.pairedAt||new Date().toISOString();
+}
+
+function trustedPeers(){
+  return (S.devices||[]).filter(d=>d.trusted && d.ecdhKey && d.identityKey && d.id!==S.deviceId);
+}
+function stateForSync(state){
+  const copy=JSON.parse(JSON.stringify(state));
+  copy.sync=copy.sync||{};
+  // Device-local bookkeeping must never travel to another device.
+  delete copy.sync.lanHelperUrl;
+  delete copy.sync.pendingOffer;
+  delete copy.sync.peerStatus;
+  delete copy.sync.running;
+  delete copy.sync.lastError;
+  delete copy.sync.appliedPackages;
+  return copy;
+}
+async function buildSecurePackage(peer, stateOverride){
+  await ensureDeviceKeys();
+  const my=ensureThisDevice();
+  const key=await deriveSharedKey(KEYS.ecdh.privateKey, peer.ecdhKey);
+  const aad=S.deviceId+'->'+peer.id;
+  const encrypted=await encryptJson(key, stateForSync(stateOverride||S), aad);
+  const body={packageId:uid(),schema:SCHEMA,fromDevice:{id:S.deviceId,name:my.name,fingerprint:my.fingerprint||null},toDevice:{id:peer.id},sentAt:new Date().toISOString(),iv:encrypted.iv,data:encrypted.data};
+  const sig=await signPayload(KEYS, body);
+  return {type:'stunden-sync-secure',v:2,body,sig};
+}
+function peerStatus(id){
+  const m=(S.sync&&S.sync.peerStatus)||{};
+  return m[id]||{};
+}
+function setPeerStatus(id, patch){
+  if(!id) return null;
+  S.sync=S.sync||{}; S.sync.peerStatus=S.sync.peerStatus||{};
+  S.sync.peerStatus[id]=Object.assign({}, S.sync.peerStatus[id]||{}, patch, {checkedAt:new Date().toISOString()});
+  return S.sync.peerStatus[id];
+}
+function updatePeer(id, patch){
+  const d=(S.devices||[]).find(x=>x.id===id);
+  if(d) Object.assign(d, patch);
+  return d;
+}
+function pickPeer(){
+  const peers=trustedPeers();
+  if(!peers.length) return null;
+  if(peers.length===1) return peers[0];
+  const list=peers.map((p,i)=>`${i+1}) ${p.name||'Gerät'}${p.fingerprint?' ['+p.fingerprint.slice(0,8)+']':''}`).join('\n');
+  const n=prompt('Für welches gekoppelte Gerät exportieren?\n'+list, '1');
+  const idx=+n-1;
+  return peers[idx]||null;
+}
+async function exportSyncPackageFor(peerId){
+  const peer=trustedPeers().find(p=>p.id===peerId);
+  if(!peer) return alert('Dieses Gerät ist nicht gekoppelt. Bitte zuerst verbinden.');
+  try{
+    const pkg=await buildSecurePackage(peer);
+    const name='abgleich-'+peer.name.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]/g,'_')+'-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json';
+    dl(name, JSON.stringify(pkg), 'application/json');
+    S.sync=S.sync||{}; S.sync.lastExportAt=pkg.body.sentAt; await save();
+    showSyncMsg('Abgleich-Datei für „'+esc(peer.name||'Gerät')+'“ gespeichert. Nur dieses Gerät kann sie lesen.', false);
+    if(typeof toast==='function') toast('Abgleich-Datei gespeichert');
+  }catch(e){ console.error(e); showSyncMsg('Abgleich-Datei konnte nicht erstellt werden: '+(e.message||'unbekannt'), true); }
+}
+async function exportSyncPackage(){
+  await ensureDeviceKeys();
+  const peers=trustedPeers();
+  if(!peers.length) return alert('Noch kein Gerät verbunden. Bitte zuerst unter „Gerät verbinden“ koppeln.');
+  const peer=pickPeer(); if(!peer) return;
+  await exportSyncPackageFor(peer.id);
+}
+
+async function applySecurePackage(raw, silent){
+  await ensureDeviceKeys();
+  if(!raw || raw.type!=='stunden-sync-secure' || raw.v!==2 || !raw.body || !raw.sig) throw new Error('Dateiformat ungültig');
+  const body=raw.body;
+  if(!body.toDevice || body.toDevice.id!==S.deviceId) throw new Error('Diese Datei ist für ein anderes Gerät bestimmt.');
+  const fromId=body.fromDevice&&body.fromDevice.id;
+  const peer=(S.devices||[]).find(d=>d.id===fromId && d.trusted && d.ecdhKey && d.identityKey);
+  if(!peer) throw new Error('Das sendende Gerät ist nicht gekoppelt.');
+  const sigOk=await verifyPayload(peer.identityKey, body, raw.sig);
+  if(!sigOk) throw new Error('Signatur ungültig. Die Datei wurde verändert oder beschädigt.');
+  S.sync=S.sync||{};
+  S.sync.appliedPackages=Array.isArray(S.sync.appliedPackages)?S.sync.appliedPackages:[];
+  if(body.packageId && S.sync.appliedPackages.includes(body.packageId)) return {applied:false,duplicate:true};
+  const key=await deriveSharedKey(KEYS.ecdh.privateKey, peer.ecdhKey);
+  const aad=fromId+'->'+S.deviceId;
+  let incoming;
+  try{ incoming=await decryptJson(key,{iv:body.iv,data:body.data},aad); }
+  catch(e){ throw new Error('Entschlüsselung fehlgeschlagen. Die Datei ist nicht für dieses Gerät oder wurde verändert.'); }
+  if(!incoming || typeof incoming!=='object' || (!incoming.days && !incoming.soll && !incoming.vac)) throw new Error('Inhalt ungültig');
+  try{ await idbPut('s_backup_before_sync_'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-'), JSON.parse(JSON.stringify(S))); }
+  catch(e){ throw new Error('Sicherheits-Backup konnte nicht angelegt werden. Abgleich abgebrochen.'); }
+  const merged=mergeStates(S,incoming); S=merged.state; ensureThisDevice();
+  // `peer` belongs to the pre-merge state and must not be mutated after S was replaced.
+  updatePeer(peer.id,{lastSyncAt:new Date().toISOString(),lastSeenAt:new Date().toISOString(),lastError:null});
+  S.sync=S.sync||{};
+  S.sync.lastSyncAt=new Date().toISOString(); S.sync.lastSyncResult='ok'; S.sync.lastError=null;
+  if(body.packageId){ S.sync.appliedPackages.push(body.packageId); S.sync.appliedPackages=S.sync.appliedPackages.slice(-50); }
+  setPeerStatus(peer.id,{reachable:true,lastError:null,lastPackageAt:body.sentAt||new Date().toISOString()});
+  await save();
+  if(!silent) draw();
+  return {applied:true,duplicate:false};
+}
+async function importSyncPackage(input){
+  const f=input.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=async()=>{
+    try{
+      const raw=JSON.parse(r.result);
+      if(raw && raw.type==='stunden-sync-package') throw new Error('unsicheres-format');
+      const result=await applySecurePackage(raw,false);
+      if(result.duplicate) alert('Diese Abgleich-Datei wurde bereits eingespielt. Es wurde nichts verändert.');
+      else { alert('Abgleich-Datei eingespielt. Die Daten wurden sicher zusammengeführt.'); if(typeof toast==='function') toast('Abgleich erfolgreich'); }
+    }catch(e){
+      console.error(e);
+      if(e.message==='unsicheres-format') alert('Diese alte, unverschlüsselte Datei wird aus Sicherheitsgründen abgelehnt. Bitte mit Version 1.0 neu erstellen.');
+      else alert('Abgleich-Datei konnte nicht gelesen werden: '+(e.message||'unbekannt'));
+    }
+    input.value='';
+  };
+  r.readAsText(f);
+}
+
+function helperUrl(){
+  let raw=((S&&S.sync&&S.sync.lanHelperUrl)||'').trim();
+  if(!raw) return '';
+  if(!/^https?:\/\//i.test(raw)) raw='http://'+raw;
+  try{
+    const u=new URL(raw);
+    if(u.protocol!=='http:' && u.protocol!=='https:') return '';
+    return (u.origin+u.pathname).replace(/\/+$/,'');
+  }catch(e){ return ''; }
+}
+function mixedContentBlocked(url){
+  return location.protocol==='https:' && /^http:\/\//i.test(url||'');
+}
+async function fetchTimeout(url, opts, ms){
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(), ms||10000);
+  try{ return await fetch(url, Object.assign({}, opts||{}, {signal:ctrl.signal})); }
+  finally{ clearTimeout(timer); }
+}
+async function helperAck(url, deviceId, packageId){
+  if(!packageId) return;
+  await fetchTimeout(url+'/sync/ack',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({deviceId,packageId})},8000);
+}
+async function runLanSync(opts){
+  const silent=!!(opts&&opts.silent);
+  if(!S) return {ok:false,error:'Keine Daten geladen.'};
+  if(S.sync&&S.sync.running) return {ok:false,busy:true};
+  const url=helperUrl();
+  if(!url){ if(!silent) showSyncMsg('Bitte zuerst die Adresse des WLAN-Helfers eintragen (z. B. http://192.168.1.20:8765).', true); return {ok:false,error:'Keine Helfer-Adresse.'}; }
+  if(mixedContentBlocked(url)){ const m='Der Browser blockiert unverschlüsselte LAN-Adressen aus einer HTTPS-App. Nutze HTTPS für den Helfer oder die Abgleich-Datei. Alternativ die App lokal per HTTP öffnen.'; if(!silent) showSyncMsg(m,true); return {ok:false,error:m}; }
+  S.sync=S.sync||{};
+  S.sync.running=true;
+  if(!silent) showSyncMsg('Abgleich läuft … Bitte die App geöffnet lassen.', false);
+  let pushed=0, pulled=0, mergedAny=false;
+  try{
+    await ensureDeviceKeys();
+    const peers=trustedPeers();
+    if(!peers.length) throw new Error('Noch kein Gerät verbunden. Bitte zuerst „Gerät verbinden“.');
+    const health=await fetchTimeout(url+'/health',{cache:'no-store'},6000);
+    if(!health.ok) throw new Error('Der WLAN-Helfer antwortet nicht (HTTP '+health.status+').');
+    for(const peer of peers){
+      try{
+        const pkg=await buildSecurePackage(peer);
+        const res=await fetchTimeout(url+'/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pkg)},12000);
+        if(!res.ok) throw new Error('HTTP '+res.status);
+        pushed++;
+        updatePeer(peer.id,{lastSeenAt:new Date().toISOString(),lastError:null});
+        setPeerStatus(peer.id,{reachable:true,lastPushAt:new Date().toISOString(),lastError:null});
+      }catch(e){
+        const msg=e.message||'Senden fehlgeschlagen';
+        updatePeer(peer.id,{lastError:msg});
+        setPeerStatus(peer.id,{reachable:false,lastError:msg});
+        if(!silent) throw new Error('Senden an „'+(peer.name||'Gerät')+'“ fehlgeschlagen: '+msg);
+      }
+    }
+    for(let i=0;i<20;i++){
+      const res=await fetchTimeout(url+'/sync?deviceId='+encodeURIComponent(S.deviceId),{cache:'no-store'},12000);
+      if(res.status===204) break;
+      if(!res.ok) throw new Error('Empfangen fehlgeschlagen (HTTP '+res.status+').');
+      const raw=await res.json().catch(()=>null);
+      if(!raw || !raw.body || !raw.body.packageId) break;
+      try{
+        const result=await applySecurePackage(raw,true);
+        await helperAck(url,S.deviceId,raw.body.packageId).catch(()=>{});
+        if(result.applied){ pulled++; mergedAny=true; }
+      }catch(e){
+        // Do not let a broken package block the inbox forever.
+        await helperAck(url,S.deviceId,raw.body.packageId).catch(()=>{});
+        setPeerStatus(raw.body.fromDevice&&raw.body.fromDevice.id,{reachable:true,lastError:e.message||'Paket abgelehnt'});
+        throw new Error('Ein empfangenes Paket wurde abgelehnt: '+(e.message||'unbekannt'));
+      }
+    }
+    if(mergedAny){
+      for(const peer of peers){
+        try{
+          const pkg=await buildSecurePackage(peer);
+          const res=await fetchTimeout(url+'/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pkg)},12000);
+          if(res.ok){ pushed++; updatePeer(peer.id,{lastError:null}); setPeerStatus(peer.id,{reachable:true,lastPushAt:new Date().toISOString(),lastError:null}); }
+        }catch(e){ /* best effort */ }
+      }
+    }
+    S.sync.running=false;
+    S.sync.lastSyncAt=new Date().toISOString();
+    S.sync.lastSyncResult='ok';
+    S.sync.lastError=null;
+    for(const peer of peers){ if(!peerStatus(peer.id).lastError) updatePeer(peer.id,{lastSyncAt:S.sync.lastSyncAt}); }
+    await save();
+    if(!silent){ draw(); showSyncMsg('Abgleich fertig: '+pulled+' Paket(e) empfangen, '+pushed+' gesendet.', false); if(typeof toast==='function') toast('Abgleich abgeschlossen'); }
+    return {ok:true,pushed,pulled};
+  }catch(e){
+    S.sync.running=false;
+    S.sync.lastSyncResult='error';
+    S.sync.lastError=e.message||'Fehler';
+    await save().catch(()=>{});
+    if(!silent){ draw(); showSyncMsg('Abgleich nicht möglich: '+(S.sync.lastError||'unbekannt'), true); }
+    return {ok:false,error:S.sync.lastError};
+  }
+}
+async function syncViaLanHelper(){
+  const field=$('lanUrl');
+  if(field){
+    let raw=(field.value||'').trim();
+    if(raw && !/^https?:\/\//i.test(raw)) raw='http://'+raw;
+    if(raw){
+      try{ const u=new URL(raw); if(u.protocol!=='http:' && u.protocol!=='https:') throw new Error(); S.sync.lanHelperUrl=(u.origin+u.pathname).replace(/\/+$/,''); }
+      catch(e){ return showSyncMsg('Bitte eine gültige Adresse eingeben, z. B. http://192.168.1.20:8765', true); }
+    }
+  }
+  await runLanSync({silent:false});
+}
+async function checkSyncStatus(){
+  const url=helperUrl();
+  if(!url) return showSyncMsg('Kein WLAN-Helfer eingerichtet. Ohne Helfer lässt sich der Live-Verbindungsstatus nicht prüfen; nutze die Abgleich-Datei.', true);
+  if(mixedContentBlocked(url)) return showSyncMsg('Status nicht prüfbar: Eine HTTPS-App darf keine unverschlüsselte LAN-Adresse aufrufen. Nutze HTTPS für den Helfer.', true);
+  showSyncMsg('Prüfe WLAN-Helfer …', false);
+  try{
+    const res=await fetchTimeout(url+'/health',{cache:'no-store'},6000);
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const info=await res.json().catch(()=>({}));
+    let st=null;
+    try{ const r2=await fetchTimeout(url+'/status',{cache:'no-store'},6000); if(r2.ok) st=await r2.json(); }catch(e){}
+    const now=Date.now();
+    for(const d of (S.devices||[])){
+      if(d.id===S.deviceId) continue;
+      const inbox=st && st.inboxes ? st.inboxes[d.id] : null;
+      const activity=st && st.devices ? st.devices[d.id] : null;
+      const stamps=[inbox&&inbox.lastPostAt, activity&&activity.lastSeenAt]
+        .filter(Boolean).map(x=>new Date(x).getTime()).filter(Number.isFinite);
+      const last=stamps.length?Math.max(...stamps):0;
+      setPeerStatus(d.id,{
+        reachable:last? (now-last < 10*60*1000) : false,
+        lastPostAt:inbox?inbox.lastPostAt||null:null,
+        lastSeenAt:activity?activity.lastSeenAt||null:null,
+        queued:inbox?inbox.count||0:0
+      });
+    }
+    await save();
+    draw();
+    const count=st&&st.devices?Object.keys(st.devices).length:0;
+    showSyncMsg('WLAN-Helfer erreichbar'+(count?' · '+count+' Gerät(e) zuletzt gesehen':'')+'. „Erreichbar“ heißt: Das Gerät war in den letzten 10 Minuten beim Helfer – ein dauerhafter Live-Kontakt ist ohne geöffnete App nicht möglich.', false);
+  }catch(e){
+    for(const d of (S.devices||[])){ if(d.id!==S.deviceId) setPeerStatus(d.id,{reachable:false,lastError:e.message||'Helfer nicht erreichbar'}); }
+    await save().catch(()=>{});
+    draw();
+    showSyncMsg('WLAN-Helfer nicht erreichbar: '+(e.message||'Fehler')+'. Die Abgleich-Datei funktioniert weiterhin.', true);
+  }
+}
+
+function showSyncMsg(msg, warn){
+  const el=$('syncMsg'); if(!el){ if(typeof toast==='function') toast(msg, warn?'warn':'ok'); else alert(msg); return; }
+  el.innerHTML = `<div class="notice ${warn?'warn':'success'}" style="margin-top:8px">${esc(msg)}</div>`;
+}
+async function saveLanHelper(){
+  let raw=($('lanUrl').value||'').trim();
+  if(raw && !/^https?:\/\//i.test(raw)) raw='http://'+raw;
+  let normalized='';
+  if(raw){
+    try{ const u=new URL(raw); if(u.protocol!=='http:' && u.protocol!=='https:') throw new Error(); normalized=(u.origin+u.pathname).replace(/\/+$/,''); }
+    catch(e){ return showSyncMsg('Bitte eine gültige Adresse eingeben, z. B. http://192.168.1.20:8765', true); }
+  }
+  S.sync=S.sync||{}; S.sync.lanHelperUrl=normalized;
+  await save(); draw();
+  showSyncMsg(normalized?'Helfer-Adresse gespeichert.':'Helfer-Adresse entfernt.', false);
+}
+
 function im(input){
   const f=input.files[0]; if(!f) return;
   const r=new FileReader();
@@ -894,12 +1485,19 @@ function im(input){
     try{
       const raw=JSON.parse(r.result);
       if(!raw || typeof raw!=='object' || (!raw.days && !raw.soll && !raw.vac)) throw new Error('Format');
-      // auto safety backup of current state
-      try{ await idbPut('s_backup_before_import_'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-'), JSON.parse(JSON.stringify(S))); }catch(e){}
+      try{ await idbPut('s_backup_before_import_'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-'), JSON.parse(JSON.stringify(S))); }
+      catch(e){ throw new Error('Sicherheits-Backup konnte nicht angelegt werden. Import abgebrochen.'); }
       if(!confirm('Achtung: Die aktuellen Daten auf diesem Gerät werden durch das Backup ersetzt. Vorher wurde automatisch ein Sicherheits-Backup angelegt. Fortfahren?')){ input.value=''; return; }
+      const localDeviceId=S.deviceId;
+      const localDevices=S.devices||[];
       S = migrate(raw);
+      // The device identity belongs to this device and must survive a data restore.
+      S.deviceId=localDeviceId;
+      for(const d of localDevices){ if(d&&d.id&&!(S.devices||[]).some(x=>x.id===d.id)) S.devices.push(d); }
+      ensureThisDevice();
       await save(); go('home');
-    }catch(e){ alert('Datei konnte nicht gelesen werden. Bitte eine gültige Backup-Datei auswählen.'); }
+      if(typeof toast==='function') toast('Sicherung wiederhergestellt');
+    }catch(e){ alert('Datei konnte nicht gelesen werden: '+(e.message||'Bitte eine gültige Backup-Datei auswählen.')); }
     input.value='';
   };
   r.readAsText(f);
@@ -923,6 +1521,15 @@ function initTheme(){
   applyTheme(t);
 }
 
+async function bestEffortAutoSync(){
+  try{
+    if(!S || !S.sync || !S.sync.lanHelperUrl) return;
+    if(!navigator.onLine || S.sync.running) return;
+    if(mixedContentBlocked(helperUrl())) return;
+    await runLanSync({silent:true});
+  }catch(e){ /* silent: offline/helper unavailable */ }
+}
+
 // init
 (async()=>{
   try{
@@ -934,10 +1541,17 @@ function initTheme(){
       S=res.state;
       if(res.migrated) await save();
       ensureThisDevice();
+      await ensureDeviceKeys();
+      S.sync=S.sync||{};
+      S.sync.peerStatus={};
+      S.sync.running=false;
       if(AUTH && !AUTH.deviceId) AUTH.deviceId=S.deviceId;
       await saveAuth();
       await save();
       draw();
+      bestEffortAutoSync(); // no await: do not block UI
+      window.addEventListener('online', ()=>{ if(isLoggedIn()) bestEffortAutoSync(); });
+      document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible' && isLoggedIn()) bestEffortAutoSync(); });
     } else {
       drawAuth();
     }

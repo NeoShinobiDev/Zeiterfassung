@@ -1,5 +1,7 @@
 const c=require('./core.js');
 const a=require('assert');
+const fs=require('fs');
+const path=require('path');
 
 const tests=[];
 function ok(name,fn){ tests.push({name,fn}); }
@@ -277,6 +279,174 @@ ok('Migration beschädigter/teilweiser Daten behält Inhalt und setzt sichere De
   a.equal(s.settings.showReminders,true);
   a.ok(Array.isArray(s.closures));
   a.ok(Array.isArray(s.devices));
+});
+
+ok('Tombstones/Löschungen werden beim Merge nicht wiederbelebt', ()=>{
+  const a=c.defaults();
+  const b=c.migrate(JSON.parse(JSON.stringify(a)));
+  const day=a.days[0];
+  // delete on A
+  day.deleted=true; day.deletedAt='2026-12-06T10:00:00.000Z'; day.updatedAt=day.deletedAt;
+  // B still has it active but older
+  b.days[0].updatedAt='2026-01-01T00:00:00.000Z';
+  const m=c.mergeStates(a,b).state;
+  const md=m.days.find(x=>x.id===day.id);
+  aok(md.deleted===true);
+  function aok(v){ if(!v) throw new Error('expected true'); }
+});
+
+ok('Merge: neuere Änderung gewinnt, keine stillen Duplikate', ()=>{
+  const local=c.defaults(); local.days=[];
+  local.notes=[{id:'n1',date:'2026-01-01',title:'alt',text:'a',createdAt:'2026-01-01',updatedAt:'2026-01-01T00:00:00.000Z',deleted:false,deletedAt:null}];
+  const remote=c.migrate(JSON.parse(JSON.stringify(local)));
+  remote.notes[0].title='neu'; remote.notes[0].updatedAt='2026-01-02T00:00:00.000Z';
+  const m=c.mergeStates(local,remote).state;
+  a.equal(m.notes.filter(n=>n.id==='n1').length,1);
+  a.equal(m.notes.find(n=>n.id==='n1').title,'neu');
+});
+
+ok('Merge: Einträge von zwei Geräten bleiben beide erhalten', ()=>{
+  const local=c.defaults(); local.days=[]; local.vac.entries=[];
+  const remote=c.migrate(JSON.parse(JSON.stringify(local)));
+  local.days.push({id:'d1',date:'2026-07-02',start:'10:00',end:'12:00',pause:0,note:'L',kind:'work',updatedAt:'2026-01-01T00:00:00.000Z',deleted:false,deletedAt:null});
+  remote.days.push({id:'d2',date:'2026-07-03',start:'10:00',end:'12:00',pause:0,note:'R',kind:'work',updatedAt:'2026-01-01T00:00:00.000Z',deleted:false,deletedAt:null});
+  const m=c.mergeStates(local,remote).state;
+  a.equal(m.days.filter(d=>!d.deleted).length,2);
+});
+
+ok('Geräteidentität: Signatur, Manipulationsschutz, Fingerabdruck', async ()=>{
+  if(typeof crypto==='undefined' || !crypto.subtle){ console.log('  (übersprungen)'); return; }
+  const keys=await c.generateDeviceKeys();
+  const payload={type:'pair-offer',device:{id:'d1'},nonce:'n1'};
+  const sig=await c.signPayload(keys,payload);
+  a.equal(await c.verifyPayload(keys.identity.publicKey,payload,sig),true);
+  a.equal(await c.verifyPayload(keys.identity.publicKey,{...payload,nonce:'n2'},sig),false);
+  a.equal(await c.verifyPayload({},payload,sig),false);
+  const fp=await c.keyFingerprint(keys.identity.publicKey);
+  a.equal(fp.length,32);
+  a.equal(fp, await c.keyFingerprint(keys.identity.publicKey));
+});
+
+ok('Verschlüsselter Sync: ECDH + AES-GCM, nur Partnergerät kann entschlüsseln', async ()=>{
+  if(typeof crypto==='undefined' || !crypto.subtle){ console.log('  (übersprungen)'); return; }
+  const ka=await c.generateDeviceKeys(); const kb=await c.generateDeviceKeys();
+  const keyA=await c.deriveSharedKey(ka.ecdh.privateKey,kb.ecdh.publicKey);
+  const keyB=await c.deriveSharedKey(kb.ecdh.privateKey,ka.ecdh.publicKey);
+  const enc=await c.encryptJson(keyA,{secret:'arbeitszeit'},'a->b');
+  const dec=await c.decryptJson(keyB,enc,'a->b');
+  a.equal(dec.secret,'arbeitszeit');
+  let failed=false;
+  try{ await c.decryptJson(keyB,enc,'b->a'); }catch(e){ failed=true; }
+  a.equal(failed,true);
+  const tampered={iv:enc.iv,data:enc.data.slice(0,-4)+'AAAA'};
+  let failed2=false;
+  try{ await c.decryptJson(keyB,tampered,'a->b'); }catch(e){ failed2=true; }
+  a.equal(failed2,true);
+});
+
+ok('Merge ist idempotent (gleiches Paket zweimal verändert nichts)', ()=>{
+  const base=c.defaults();
+  base.days=[]; base.notes=[{id:'n1',date:'2026-01-01',title:'T',text:'x',createdAt:'2026-01-01',updatedAt:'2026-01-02T00:00:00.000Z',deleted:false,deletedAt:null}];
+  const r=c.migrate(JSON.parse(JSON.stringify(base)));
+  const once=c.mergeStates(base,r).state;
+  const twice=c.mergeStates(once,r).state;
+  a.equal(twice.notes.filter(n=>!n.deleted).length,1);
+  a.equal(twice.notes.find(n=>n.id==='n1').title,'T');
+});
+
+ok('Migration/Normalisierung erhält Geräteschlüssel und Vertrauensdaten', ()=>{
+  const s=c.defaults();
+  s.devices=[{id:'peer1',name:'iPad',type:'Tablet',os:'iOS',identityKey:{kty:'EC',crv:'P-256'},ecdhKey:{kty:'EC',crv:'P-256'},fingerprint:'ABCDEF',trusted:true,pairedAt:'2026-01-01T00:00:00.000Z',pairedVia:'offer',status:'Registriert'}];
+  const n=c.normalize4(JSON.parse(JSON.stringify(s)));
+  a.equal(n.devices[0].identityKey.crv,'P-256');
+  a.equal(n.devices[0].ecdhKey.kty,'EC');
+  a.equal(n.devices[0].fingerprint,'ABCDEF');
+  a.equal(n.devices[0].trusted,true);
+  a.equal(n.devices[0].pairedVia,'offer');
+});
+
+ok('Kopplungstoken: Ablauf, Einmaligkeit und Pflichtfelder', ()=>{
+  const now=Date.now();
+  const base={app:'stunden-tracker',device:{id:'d1'},nonce:'n1',identityKey:{kty:'EC'},ecdhKey:{kty:'EC'}};
+  a.equal(c.pairingTokenIssue({...base,expiresAt:new Date(now-1000).toISOString()},[],now),'Kopplungscode ist abgelaufen');
+  const ok={...base,expiresAt:new Date(now+60000).toISOString()};
+  a.equal(c.pairingTokenIssue(ok,['n1'],now),'Kopplungscode wurde bereits verwendet');
+  a.equal(c.pairingTokenIssue(ok,[],now),null);
+  a.equal(c.pairingTokenIssue({...ok,app:'falsch'},[],now),'Code gehört nicht zu dieser App');
+  a.equal(c.pairingTokenIssue({...ok,device:null},[],now),'Geräte-ID fehlt');
+  a.equal(c.pairingTokenIssue({...ok,nonce:null},[],now),'Kopplungs-Token fehlt');
+  a.equal(c.pairingTokenIssue({...ok,identityKey:null},[],now),'Geräteschlüssel fehlen');
+  const st={sync:{}};
+  c.consumePairingNonce(st,'n1');
+  c.consumePairingNonce(st,'n1');
+  a.equal(st.sync.usedPairNonces.length,1);
+  for(let i=0;i<60;i++) c.consumePairingNonce(st,'x'+i);
+  a.equal(st.sync.usedPairNonces.length,50);
+});
+
+ok('Tombstone gewinnt auch bei versehentlich neuerem Zeitstempel', ()=>{
+  const local=c.defaults(); local.days=[];
+  const remote=c.migrate(JSON.parse(JSON.stringify(local)));
+  local.days.push({id:'d1',date:'2026-07-02',start:'10:00',end:'12:00',pause:0,note:'',kind:'work',updatedAt:'2026-01-01T00:00:00.000Z',deleted:true,deletedAt:'2026-01-01T00:00:00.000Z'});
+  remote.days.push({id:'d1',date:'2026-07-02',start:'10:00',end:'12:00',pause:0,note:'versehentlich neu',kind:'work',updatedAt:'2026-12-31T00:00:00.000Z',deleted:false,deletedAt:null});
+  const m=c.mergeStates(local,remote).state;
+  a.equal(m.days.find(d=>d.id==='d1').deleted,true);
+});
+
+ok('Merge: neuere Skalarwerte gewinnen, fehlende bleiben erhalten', ()=>{
+  const local=c.defaults();
+  local.updatedAt='2026-01-01T00:00:00.000Z';
+  local.vac.jahr=24; local.soll['2026-02']=100; local.settings.showNotes=true;
+  const remote=c.migrate(JSON.parse(JSON.stringify(local)));
+  remote.updatedAt='2026-02-01T00:00:00.000Z';
+  remote.vac.jahr=30; remote.soll['2026-02']=200; remote.settings.showNotes=false; remote.settings.showCalendar=false;
+  const m=c.mergeStates(local,remote).state;
+  a.equal(m.vac.jahr,30);
+  a.equal(m.soll['2026-02'],200);
+  a.equal(m.settings.showNotes,false);
+  a.equal(m.settings.showCalendar,false);
+  a.equal(m.settings.showReminders,true);
+});
+
+ok('Merge: alle Datenbereiche werden berücksichtigt', ()=>{
+  const local=c.defaults();
+  local.days=[]; local.closures=[]; local.vac.entries=[]; local.notes=[]; local.reminders=[];
+  const remote=c.migrate(JSON.parse(JSON.stringify(local)));
+  remote.days.push({id:'d2',date:'2026-08-01',start:'08:00',end:'12:00',pause:0,note:'',kind:'work',updatedAt:'2026-01-01T00:00:00.000Z',deleted:false});
+  remote.closures.push({id:'c2',date:'2026-12-24',ausfall:60,vor:0,ausgl:0,note:'',updatedAt:'2026-01-01T00:00:00.000Z',deleted:false});
+  remote.vac.entries.push({id:'v2',date:'2026-08-10',type:'jahr',note:'',updatedAt:'2026-01-01T00:00:00.000Z',deleted:false});
+  remote.notes.push({id:'n2',date:'2026-08-11',title:'Test',text:'x',createdAt:'2026-01-01',updatedAt:'2026-01-01T00:00:00.000Z',deleted:false});
+  remote.reminders.push({id:'r2',date:'2026-08-12',time:'09:00',title:'Test',note:'',done:false,createdAt:'2026-01-01',updatedAt:'2026-01-01T00:00:00.000Z',deleted:false});
+  const m=c.mergeStates(local,remote).state;
+  a.equal(m.days.length,1);
+  a.equal(m.closures.length,1);
+  a.equal(m.vac.entries.length,1);
+  a.equal(m.notes.length,1);
+  a.equal(m.reminders.length,1);
+});
+
+ok('PWA: Manifest, Icons und HTML-Einbindung sind vorhanden', ()=>{
+  const root=__dirname;
+  const manifest=JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8'));
+  a.ok(manifest.name && manifest.short_name);
+  a.ok(Array.isArray(manifest.icons)&&manifest.icons.length>=3);
+  for(const icon of manifest.icons) a.ok(fs.existsSync(path.join(root,icon.src)),'Icon fehlt: '+icon.src);
+  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
+  for(const f of ['favicon-16.png','favicon-32.png','apple-touch-icon.png','manifest.json','style.css','jsQR.js','qrcode.js','core.js','app.js']){
+    a.ok(html.includes(f),'index.html verweist nicht auf '+f);
+    a.ok(fs.existsSync(path.join(root,f)),'Datei fehlt: '+f);
+  }
+  const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
+  for(const f of ['index.html','style.css','core.js','app.js','jsQR.js','qrcode.js','manifest.json','icon-192.png','icon-512.png','icon-maskable-512.png','apple-touch-icon.png']){
+    a.ok(sw.includes("'"+f+"'"),'Service-Worker-Cache enthält nicht '+f);
+  }
+});
+
+ok('PWA: keine externen Laufzeit-Abhängigkeiten in HTML/SW', ()=>{
+  const html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+  const sw=fs.readFileSync(path.join(__dirname,'sw.js'),'utf8');
+  a.ok(!/<script[^>]+src="https?:/i.test(html));
+  a.ok(!/importScripts\(\s*['"]https?:/i.test(sw));
 });
 
 ok('Passwort-Hash und Login-Prüfung (lokal)', async ()=>{

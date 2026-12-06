@@ -1,0 +1,4 @@
+# Lokale Helfer-Daten und Zertifikate gehören nicht ins Repository.
+sync-helper/data/
+sync-helper/cert.pem
+sync-helper/key.pem
