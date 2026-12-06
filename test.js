@@ -1,7 +1,15 @@
 const c=require('./core.js');
 const a=require('assert');
 
-function ok(name,fn){ try{ fn(); console.log('OK  '+name); } catch(e){ console.error('FEHLT  '+name); throw e; } }
+const tests=[];
+function ok(name,fn){ tests.push({name,fn}); }
+async function run(){
+  for(const t of tests){
+    try{ await t.fn(); console.log('OK  '+t.name); }
+    catch(e){ console.error('FEHLT  '+t.name); throw e; }
+  }
+  console.log('Alle Tests OK');
+}
 
 ok('Pausenregel vor/ab 01.09.2026', ()=>{
   a.equal(c.autoPause('2026-08-31','10:00','17:00'),0);
@@ -25,7 +33,7 @@ ok('Schema-1-Migration erhält Daten und trennt Urlaub', ()=>{
     vac:{jahr:24,zusatz:6,base:7,entries:[{date:'2026-08-10',type:'jahr'}]}
   };
   const s=c.migrate(old);
-  a.equal(s.schema,3);
+  a.equal(s.schema,4);
   a.equal(s.vac.baseLegacyTotal,7);
   a.equal(s.vac.baseJahr,null);
   a.equal(s.vac.baseZusatz,null);
@@ -45,16 +53,20 @@ ok('Schema-1-Migration erhält Daten und trennt Urlaub', ()=>{
   // neue Felder vorhanden
   a.deepEqual(s.notes, []);
   a.deepEqual(s.reminders, []);
+  a.deepEqual(s.settings, {showCalendar:true, showNotes:true, showReminders:true});
+  a.ok(s.trash && Array.isArray(s.trash.days));
+  a.ok(Array.isArray(s.devices));
 });
 
-ok('Migration ist idempotent für Schema 3', ()=>{
+ok('Migration ist idempotent für Schema 4', ()=>{
   const s=c.defaults();
   const s2=c.migrate(JSON.parse(JSON.stringify(s)));
-  a.equal(s2.schema,3);
+  a.equal(s2.schema,4);
   a.equal(s2.days.length, s.days.length);
   a.equal(s2.vac.jahr,24);
   a.deepEqual(s2.notes, []);
   a.deepEqual(s2.reminders, []);
+  a.equal(s2.settings.showCalendar,true);
 });
 
 ok('Keine Doppelzählung: Tageseinträge ersetzen historische Summe', ()=>{
@@ -216,4 +228,73 @@ ok('Kalender-Events fassen Einträge pro Datum zusammen', ()=>{
   a.ok((dots['2026-12-24']||[]).includes('note'));
 });
 
-console.log('Alle Tests OK');
+ok('Schema-3-Migration auf v4 erhält Daten und ergänzt Felder', ()=>{
+  const old={
+    schema:3,
+    deviceId:'dev1', revision:5, updatedAt:'2026-01-01T00:00:00.000Z',
+    soll:{'2026-02':6720}, hist:{'2026-02':5820}, incomplete:{},
+    days:[{id:'d1',date:'2026-07-02',start:'17:00',end:'22:00',pause:0,note:'x',kind:'work',updatedAt:'2026-01-01T00:00:00.000Z'}],
+    closures:[{id:'c1',date:'2026-12-24',ausfall:null,vor:0,ausgl:0,note:'',updatedAt:'2026-01-01T00:00:00.000Z'}],
+    vac:{jahr:24,zusatz:6,baseJahr:null,baseZusatz:null,baseLegacyTotal:7,entries:[{id:'v1',date:'2026-08-10',type:'jahr',note:'',updatedAt:'2026-01-01T00:00:00.000Z'}]},
+    exit:{date:'2027-01-15',anspruch2026:30,genommen2026:null,uebertrag2026nach2027:null,anspruch2027:null,genommen2027:null,annahmeMonate2027:1,notiz:''},
+    notes:[{id:'n1',date:'2026-08-10',title:'T',text:'Hallo',createdAt:'x',updatedAt:'x'}],
+    reminders:[{id:'r1',date:'2026-08-11',time:'09:00',title:'R',note:'',done:false,createdAt:'x',updatedAt:'x'}],
+    settings:{showCalendar:false,showNotes:true,showReminders:false}
+  };
+  const s=c.migrate(old);
+  a.equal(s.schema,4);
+  a.equal(s.deviceId,'dev1');
+  a.equal(s.days[0].note,'x');
+  a.equal(s.vac.baseLegacyTotal,7);
+  a.equal(s.notes[0].title,'T');
+  a.equal(s.reminders[0].title,'R');
+  a.equal(s.settings.showCalendar,false);
+  a.equal(s.settings.showNotes,true);
+  a.equal(s.settings.showReminders,false);
+  a.ok(s.trash && Array.isArray(s.trash.days));
+  a.ok(Array.isArray(s.devices));
+});
+
+ok('Migration beschädigter/teilweiser Daten behält Inhalt und setzt sichere Defaults', ()=>{
+  const broken={
+    schema:3,
+    deviceId:'dev2',
+    days:[{date:'2026-07-02',start:'17:00',end:'22:00',pause:0}],
+    vac:{jahr:24,zusatz:6,base:7,entries:[{date:'2026-08-10',type:'jahr'}]},
+    notes:[{title:'Nur Titel'}],
+    reminders:[{title:'R',date:'2026-08-11'}],
+    settings:{showCalendar:false}
+  };
+  const s=c.migrate(broken);
+  a.equal(s.schema,4);
+  a.equal(s.days.length,1);
+  a.equal(s.days[0].date,'2026-07-02');
+  a.equal(s.vac.baseLegacyTotal,7);
+  a.equal(s.notes[0].title,'Nur Titel');
+  a.equal(s.reminders[0].title,'R');
+  a.equal(s.settings.showCalendar,false);
+  a.equal(s.settings.showNotes,true);
+  a.equal(s.settings.showReminders,true);
+  a.ok(Array.isArray(s.closures));
+  a.ok(Array.isArray(s.devices));
+});
+
+ok('Passwort-Hash und Login-Prüfung (lokal)', async ()=>{
+  // Node 26 hat WebCrypto global; Test überspringt sauber, falls nicht vorhanden
+  if(typeof crypto==='undefined' || !crypto.subtle || typeof btoa==='undefined'){
+    console.log('  (übersprungen: WebCrypto/btoa nicht verfügbar)');
+    return;
+  }
+  const rec = await c.hashPassword('geheim123');
+  a.equal(rec.algo,'PBKDF2-SHA256');
+  a.ok(rec.salt && rec.hash);
+  a.ok(rec.iterations >= 100000);
+  a.notEqual(rec.hash, 'geheim123');
+  a.equal(await c.verifyPassword('geheim123', rec), true);
+  a.equal(await c.verifyPassword('falsch', rec), false);
+  a.equal(await c.verifyPassword('', rec), false);
+  a.equal(await c.verifyPassword('geheim123', null), false);
+  a.equal(await c.verifyPassword('geheim123', {salt:rec.salt, hash:'bogus'}), false);
+});
+
+run().catch(e=>{ console.error(e); process.exit(1); });

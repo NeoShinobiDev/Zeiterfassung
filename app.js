@@ -4,17 +4,52 @@ const $=id=>document.getElementById(id);
 const db=()=>new Promise((r,j)=>{const q=indexedDB.open('lf',1);q.onupgradeneeded=()=>q.result.createObjectStore('k');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});
 async function idbGet(key){const d=await db();return new Promise((r,j)=>{const tx=d.transaction('k');const q=tx.objectStore('k').get(key);q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error);});}
 async function idbPut(key,val){const d=await db();return new Promise((r,j)=>{const tx=d.transaction('k','readwrite');tx.objectStore('k').put(val,key);tx.oncomplete=()=>r();tx.onerror=()=>j(tx.error);});}
+async function idbDel(key){const d=await db();return new Promise((r,j)=>{const tx=d.transaction('k','readwrite');tx.objectStore('k').delete(key);tx.oncomplete=()=>r();tx.onerror=()=>j(tx.error);});}
+
+const AUTH_KEY='auth_profile';
+const SESSION_KEY='lf-session';
+let AUTH=null;
+let SESSION=null;
+
+function validAuth(a){
+  return !!(a && typeof a==='object' && typeof a.userId==='string' && a.userId && typeof a.username==='string' && a.username && a.pw && typeof a.pw==='object' && typeof a.pw.hash==='string' && typeof a.pw.salt==='string');
+}
+function validSession(s){
+  return !!(s && typeof s==='object' && s.loggedIn===true && typeof s.userId==='string' && s.userId);
+}
+async function loadAuth(){
+  try{
+    const a = await idbGet(AUTH_KEY);
+    AUTH = validAuth(a) ? a : (a ? {_invalid:true} : null);
+  }catch(e){
+    console.error('Auth laden fehlgeschlagen', e);
+    AUTH = {_loadError:true};
+  }
+  return AUTH;
+}
+async function saveAuth(){ await idbPut(AUTH_KEY, AUTH); }
+function loadSession(){
+  try{
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY)||'null');
+    SESSION = validSession(s) ? s : null;
+  }catch(e){ SESSION=null; }
+  return SESSION;
+}
+function saveSession(){ try{ localStorage.setItem(SESSION_KEY, JSON.stringify(SESSION)); }catch(e){} }
+function clearSession(){ SESSION=null; try{ localStorage.removeItem(SESSION_KEY); }catch(e){} }
+function isLoggedIn(){ return !!(validAuth(AUTH) && validSession(SESSION) && SESSION.userId===AUTH.userId); }
+function currentDeviceId(){ return (AUTH && AUTH.deviceId) || (S && S.deviceId) || null; }
 
 async function load(){
   const raw=await idbGet('s');
   if(!raw) return {state:defaults(), migrated:false};
   const beforeSchema = raw && raw.schema ? raw.schema : 1;
-  if(beforeSchema < 2){
-    // automatic safety backup before migration
-    try{ await idbPut('s_backup_schema1_'+new Date().toISOString().slice(0,10), JSON.parse(JSON.stringify(raw))); }catch(e){ console.warn('Backup vor Migration fehlgeschlagen',e); }
+  if(beforeSchema < 4){
+    // automatic safety backup before migration (must succeed before we persist migration)
+    await idbPut('s_backup_schema'+beforeSchema+'_'+new Date().toISOString().slice(0,10), JSON.parse(JSON.stringify(raw)));
   }
   const state=migrate(raw);
-  const migrated = beforeSchema < 2 || JSON.stringify(state)!==JSON.stringify(raw);
+  const migrated = beforeSchema < (typeof SCHEMA!=='undefined'?SCHEMA:4) || JSON.stringify(state)!==JSON.stringify(raw);
   return {state, migrated};
 }
 
@@ -22,6 +57,35 @@ async function save(){
   S.updatedAt=new Date().toISOString();
   S.revision=(+S.revision||0)+1;
   await idbPut('s', S);
+}
+
+function ensureThisDevice(){
+  S.devices = Array.isArray(S.devices)?S.devices:[];
+  const id=currentDeviceId() || S.deviceId || uid();
+  let d=S.devices.find(x=>x.id===id);
+  if(!d){
+    d=makeDevice(deviceGuessName());
+    d.id=id;
+    d.status='Dieses Gerät';
+    d.trusted=true;
+    S.devices.unshift(d);
+  } else {
+    d.lastSeenAt=new Date().toISOString();
+    d.status='Dieses Gerät';
+  }
+  S.deviceId=id;
+  if(AUTH && !AUTH.deviceId) AUTH.deviceId=id;
+  return d;
+}
+function deviceGuessName(){
+  const ua=navigator.userAgent||'';
+  if(/iPhone/.test(ua)) return 'iPhone';
+  if(/iPad/.test(ua)) return 'iPad';
+  if(/Fedora/i.test(ua)) return 'Fedora Laptop';
+  if(/Linux/.test(ua)) return 'Linux Gerät';
+  if(/Mac/.test(ua)) return 'Mac';
+  if(/Windows/.test(ua)) return 'Windows PC';
+  return 'Dieses Gerät';
 }
 
 const de=d=>{if(!d) return ''; const p=d.split('-'); return p.length===3?`${p[2]}.${p[1]}.${p[0]}`:d;};
@@ -94,10 +158,140 @@ function chartSVG(R){
 function topbar(){
   const mode = document.documentElement.getAttribute('data-theme')==='mocha' ? 'mocha' : 'light';
   const label = mode==='mocha' ? '☀️ Hell' : '☕ Warm';
-  return `<div class="topbar"><div class="brand"><div class="brand-mark">☕</div><div class="brand-name">Stunden & Urlaub</div></div><button class="theme-btn" onclick="toggleTheme()">${label}</button></div>`;
+  const who = (AUTH && AUTH.username) ? esc(AUTH.username) : '';
+  return `<div class="topbar"><div class="brand"><div class="brand-mark">☕</div><div><div class="brand-name">Stunden & Urlaub</div>${who?`<div class="small" style="margin-top:2px">Angemeldet: ${who}</div>`:''}</div></div><div style="display:flex;gap:8px;align-items:center"><button class="theme-btn" onclick="toggleTheme()">${label}</button>${AUTH?`<button class="theme-btn" onclick="go('account')">Konto</button>`:''}</div></div>`;
+}
+
+function setting(key){ return !!(S.settings && S.settings[key]); }
+async function toggleSetting(key){
+  S.settings=S.settings||{showCalendar:true,showNotes:true,showReminders:true};
+  S.settings[key]=!S.settings[key];
+  await save(); draw();
+}
+
+function drawAuth(){
+  const a=$('app');
+  if(AUTH && AUTH._loadError){
+    a.innerHTML=`<div class="page"><div class="card hero" style="max-width:680px;margin:10px auto">
+      <div class="greeting"><h1>Hinweis</h1><p class="date">Das Konto konnte nicht sicher geladen werden.</p></div>
+      <div class="notice warn">Aus Schutz vor Datenverlust wird kein neues Konto erstellt. Bitte die App neu laden. Wenn das Problem bleibt, sag Bescheid.</div>
+    </div></div>`;
+    return;
+  }
+  if(AUTH && AUTH._invalid){
+    a.innerHTML=`<div class="page"><div class="card hero" style="max-width:680px;margin:10px auto">
+      <div class="greeting"><h1>Hinweis</h1><p class="date">Die lokalen Kontodaten sind beschädigt oder unvollständig.</p></div>
+      <div class="notice warn">Aus Schutz vor Datenverlust wird kein neues Konto automatisch angelegt. Bitte kontaktiere den Support/Entwickler.</div>
+    </div></div>`;
+    return;
+  }
+  if(!AUTH){
+    a.innerHTML=`<div class="page"><div class="card hero" style="max-width:680px;margin:10px auto">
+      <div class="greeting"><h1>Willkommen ☕</h1><p class="date">Richte dein persönliches Konto ein.</p><p class="love">Deine vorhandenen Daten bleiben auf diesem Gerät erhalten.</p></div>
+      <div class="field"><label>Benutzername</label><input id=au_name placeholder="z. B. Eveline" autocomplete="username"></div>
+      <div class="field"><label>Passwort</label><input id=au_pw type="password" autocomplete="new-password"></div>
+      <div class="field"><label>Passwort wiederholen</label><input id=au_pw2 type="password" autocomplete="new-password"></div>
+      <div id=authMsg></div>
+      <div class="form-actions"><button onclick="authCreate()">Konto anlegen</button></div>
+      <div class="notice" style="margin-top:14px">Hinweis: Das Konto wird nur lokal auf diesem Gerät geschützt. Kein Passwort wird im Klartext gespeichert.</div>
+    </div></div>`;
+    return;
+  }
+  a.innerHTML=`<div class="page"><div class="card hero" style="max-width:680px;margin:10px auto">
+    <div class="greeting"><h1>Guten Tag ☕</h1><p class="date">Bitte melde dich an.</p><p class="love">Deine Daten sind lokal auf diesem Gerät gespeichert.</p></div>
+    <div class="field"><label>Benutzername</label><input id=al_name value="${esc(AUTH.username||'')}" autocomplete="username"></div>
+    <div class="field"><label>Passwort</label><input id=al_pw type="password" autocomplete="current-password"></div>
+    <div id=authMsg></div>
+    <div class="form-actions"><button onclick="authLogin()">Anmelden</button></div>
+  </div></div>`;
+}
+
+async function authCreate(){
+  if(validAuth(AUTH)) return showWarn('authMsg',['Es gibt bereits ein Konto. Bitte melde dich an.']);
+  const name=($('au_name').value||'').trim();
+  const pw=$('au_pw').value||'';
+  const pw2=$('au_pw2').value||'';
+  if(name.length<2) return showWarn('authMsg',['Bitte einen Benutzernamen eingeben (mindestens 2 Zeichen).']);
+  if(pw.length<8) return showWarn('authMsg',['Bitte ein Passwort mit mindestens 8 Zeichen wählen.']);
+  if(pw!==pw2) return showWarn('authMsg',['Die Passwörter stimmen nicht überein.']);
+  let created=false;
+  try{
+    const pwRec = await hashPassword(pw);
+    const devId = (S && S.deviceId) || (rawDeviceId()) || uid();
+    AUTH={userId:uid(), username:name, pw:pwRec, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString(), deviceId:devId};
+    await saveAuth();
+    created=true;
+    SESSION={userId:AUTH.userId, username:AUTH.username, loggedIn:true, at:new Date().toISOString()};
+    saveSession();
+    await afterLogin();
+  }catch(e){
+    console.error(e);
+    // only clear session, never delete stored account or app data
+    if(!created){ AUTH=null; }
+    clearSession();
+    showWarn('authMsg',[created?'Konto wurde angelegt, aber die Anmeldung konnte nicht abgeschlossen werden. Bitte neu laden und anmelden.':'Konto konnte nicht gespeichert werden. Bitte erneut versuchen.']);
+  }
+}
+function rawDeviceId(){ return S && S.deviceId; }
+async function authLogin(){
+  const name=($('al_name').value||'').trim();
+  const pw=$('al_pw').value||'';
+  if(!validAuth(AUTH)) return drawAuth();
+  if(name.toLowerCase() !== (AUTH.username||'').toLowerCase()) return showWarn('authMsg',['Benutzername oder Passwort stimmt nicht.']);
+  let ok=false;
+  try{ ok = await verifyPassword(pw, AUTH.pw); }
+  catch(e){ console.error(e); return showWarn('authMsg',['Anmeldung nicht möglich. Bitte erneut versuchen.']); }
+  if(!ok) return showWarn('authMsg',['Benutzername oder Passwort stimmt nicht.']);
+  SESSION={userId:AUTH.userId, username:AUTH.username, loggedIn:true, at:new Date().toISOString()};
+  saveSession();
+  try{ await afterLogin(); }
+  catch(e){ console.error(e); clearSession(); showWarn('authMsg',['Anmeldung konnte nicht abgeschlossen werden. Bitte erneut versuchen.']); }
+}
+async function authLogout(){
+  clearSession();
+  V='home';
+  drawAuth();
+}
+async function authChangePassword(){
+  const cur=$('pw_cur').value||'';
+  const nw=$('pw_new').value||'';
+  const nw2=$('pw_new2').value||'';
+  if(!validAuth(AUTH)) return showWarn('pwMsg',['Konto nicht verfügbar.']);
+  let curOk=false;
+  try{ curOk = await verifyPassword(cur, AUTH.pw); }catch(e){ console.error(e); return showWarn('pwMsg',['Passwort konnte nicht geprüft werden. Bitte erneut versuchen.']); }
+  if(!curOk) return showWarn('pwMsg',['Das aktuelle Passwort stimmt nicht.']);
+  if(nw.length<8) return showWarn('pwMsg',['Das neue Passwort sollte mindestens 8 Zeichen haben.']);
+  if(nw!==nw2) return showWarn('pwMsg',['Die neuen Passwörter stimmen nicht überein.']);
+  const oldPw = AUTH.pw;
+  try{
+    AUTH.pw = await hashPassword(nw);
+    AUTH.updatedAt=new Date().toISOString();
+    await saveAuth();
+  }catch(e){
+    AUTH.pw = oldPw; // keep old password
+    console.error(e);
+    return showWarn('pwMsg',['Passwort wurde nicht geändert (Speicherfehler). Bitte erneut versuchen.']);
+  }
+  showWarn('pwMsg',[]); alert('Passwort wurde geändert.');
+  go('account');
+}
+
+async function afterLogin(){
+  if(!S){
+    const res=await load();
+    S=res.state;
+    if(res.migrated) await save();
+  }
+  ensureThisDevice();
+  if(AUTH && !AUTH.deviceId) AUTH.deviceId=S.deviceId;
+  if(AUTH) await saveAuth();
+  await save();
+  V='home';
+  draw();
 }
 
 function draw(){
+  if(!isLoggedIn()){ drawAuth(); return; }
   const a=$('app'); const R=rows(S); const m=curMonth(); const r=R.find(x=>x.m==m) || R[R.length-1]; const vl=vacLeft(S.vac);
   const g=greet();
 
@@ -142,6 +336,17 @@ function draw(){
           <div class="small" style="margin-top:8px">${usedTotal} von ${vl.total} Tagen genommen</div>
         </div>
       </div>
+      ${(()=>{const today=isoToday();
+        const nextClosure=(S.closures||[]).filter(c=>c.date>=today).sort((a,b)=>a.date.localeCompare(b.date))[0];
+        const openRem=(S.reminders||[]).filter(r=>!r.done && r.date).sort((a,b)=>a.date.localeCompare(b.date)|| (a.time||'').localeCompare(b.time||''))[0];
+        const notesCount=(S.notes||[]).length;
+        const items=[];
+        if(nextClosure) items.push(`<div class="mini-row"><div><div style="font-weight:700">🏠 Nächster Schließtag</div><div class="small">${esc(wd(nextClosure.date))} ${esc(de(nextClosure.date))}</div></div><button class="secondary small-btn" style="width:auto" onclick="go('clo')">Öffnen</button></div>`);
+        if(setting('showReminders') && openRem) items.push(`<div class="mini-row"><div><div style="font-weight:700">⏰ Nächste Erinnerung</div><div class="small">${esc(de(openRem.date))}${openRem.time?` · ${esc(openRem.time)} Uhr`:''} · ${esc(openRem.title||'Erinnerung')}</div></div><button class="secondary small-btn" style="width:auto" onclick="go('rem')">Öffnen</button></div>`);
+        if(setting('showNotes') && notesCount) items.push(`<div class="mini-row"><div><div style="font-weight:700">📝 Notizen</div><div class="small">${notesCount} Notiz${notesCount===1?'':'en'} gespeichert</div></div><button class="secondary small-btn" style="width:auto" onclick="go('notes')">Öffnen</button></div>`);
+        if(!items.length) return '';
+        return `<div class="card"><div class="section-title">Auf einen Blick</div><div>${items.join('')}</div></div>`;
+      })()}
 
       <div class="card">
         <div class="section-title">Die letzten Monate</div>
@@ -153,17 +358,18 @@ function draw(){
         <div class="section-title" style="margin:4px 4px 10px">Was möchtest du tun?</div>
         <div class="tiles">
           <button class="tile primary" onclick="editDayId=null;go('day')"><div class="tile-icon">☀️</div><div>Arbeitstag<br>eintragen</div><div class="tile-sub">Beginn, Ende, Pause</div></button>
-          <button class="tile" onclick="openCal()"><div class="tile-icon">🗓️</div><div>Kalender</div><div class="tile-sub">Alles auf einen Blick</div></button>
+          ${setting('showCalendar')?`<button class="tile" onclick="openCal()"><div class="tile-icon">🗓️</div><div>Kalender</div><div class="tile-sub">Alles auf einen Blick</div></button>`:''}
           <button class="tile" onclick="go('month')"><div class="tile-icon">📅</div><div>Monats-<br>übersicht</div><div class="tile-sub">Tage ansehen</div></button>
           <button class="tile" onclick="go('year')"><div class="tile-icon">🌿</div><div>Jahres-<br>übersicht</div><div class="tile-sub">Alle Monate</div></button>
           <button class="tile" onclick="go('vac')"><div class="tile-icon">🌸</div><div>Urlaub</div><div class="tile-sub">Tage & Rest</div></button>
           <button class="tile" onclick="go('clo')"><div class="tile-icon">🏠</div><div>Schließtage</div><div class="tile-sub">Studio zu</div></button>
-          <button class="tile" onclick="editRemId=null;go('rem')"><div class="tile-icon">⏰</div><div>Erinnerungen</div><div class="tile-sub">Kleine Merkhilfen</div></button>
-          <button class="tile" onclick="editNoteId=null;go('notes')"><div class="tile-icon">📝</div><div>Notizen</div><div class="tile-sub">Gedanken festhalten</div></button>
+          ${setting('showReminders')?`<button class="tile" onclick="editRemId=null;go('rem')"><div class="tile-icon">⏰</div><div>Erinnerungen</div><div class="tile-sub">Wecker & Merkhilfen</div></button>`:''}
+          ${setting('showNotes')?`<button class="tile" onclick="editNoteId=null;go('notes')"><div class="tile-icon">📝</div><div>Notizen</div><div class="tile-sub">Gedanken festhalten</div></button>`:''}
           <button class="tile" onclick="go('bak')"><div class="tile-icon">💾</div><div>Daten-<br>sicherung</div><div class="tile-sub">Backup & Export</div></button>
+          <button class="tile" onclick="go('settings')"><div class="tile-icon">⚙️</div><div>Ansicht</div><div class="tile-sub">Funktionen an/aus</div></button>
         </div>
       </div>
-      ${(()=>{const today=isoToday(); const due=(S.reminders||[]).filter(r=>!r.done && r.date && r.date<=today).sort((a,b)=>a.date.localeCompare(b.date)|| (a.time||'').localeCompare(b.time||'')); if(!due.length) return ''; const r=due[0]; const more=due.length-1; return `<div class="card soft" style="border-color:#F0DFA8"><div style="font-weight:700">⏰ Kleine Erinnerung</div><div class="small" style="margin-top:4px">${esc(de(r.date))}${r.time?` · ${esc(r.time)} Uhr`:''} · ${esc(r.title||'Erinnerung')}${more>0?` <span style="color:var(--muted)">(+${more} weitere)</span>`:''}</div><div style="margin-top:10px"><button class="secondary small-btn" style="width:auto" onclick="go('rem')">Ansehen</button></div></div>`; })()}
+      ${(()=>{ if(!setting('showReminders')) return ''; const today=isoToday(); const due=(S.reminders||[]).filter(r=>!r.done && r.date && r.date<=today).sort((a,b)=>a.date.localeCompare(b.date)|| (a.time||'').localeCompare(b.time||'')); if(!due.length) return ''; const r=due[0]; const more=due.length-1; return `<div class="card soft" style="border-color:#F0DFA8"><div style="font-weight:700">⏰ Kleine Erinnerung</div><div class="small" style="margin-top:4px">${esc(de(r.date))}${r.time?` · ${esc(r.time)} Uhr`:''} · ${esc(r.title||'Erinnerung')}${more>0?` <span style="color:var(--muted)">(+${more} weitere)</span>`:''}</div><div style="margin-top:10px"><button class="secondary small-btn" style="width:auto" onclick="go('rem')">Ansehen</button></div></div>`; })()}
       <div class="footer-note">Alles bleibt auf diesem Gerät. 💛</div>
     </div>`;
   }
@@ -338,9 +544,12 @@ function draw(){
   }
 
   if(V=='cal'){
+    if(!setting('showCalendar')){ go('home'); return; }
     const cm = calMonth || monthKey(calSel||isoToday());
     calMonth = cm;
     const dots = monthDots(S, cm);
+    // respect toggles
+    for(const k in dots){ dots[k]=dots[k].filter(t=> (t==='note'?setting('showNotes'):t==='rem'||t==='remdone'?setting('showReminders'):true)); if(!dots[k].length) delete dots[k]; }
     const [Y,Mo]=cm.split('-').map(Number);
     const first = new Date(Y,Mo-1,1);
     const offset = (first.getDay()+6)%7; // Mon=0
@@ -392,6 +601,7 @@ function draw(){
   }
 
   if(V=='notes'){
+    if(!setting('showNotes')){ go('home'); return; }
     const list=(S.notes||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'') || (b.updatedAt||'').localeCompare(a.updatedAt||''));
     const editing = editNoteId ? S.notes.find(n=>n.id===editNoteId) : null;
     a.innerHTML=`<div class="page">${back}
@@ -416,6 +626,7 @@ function draw(){
   }
 
   if(V=='rem'){
+    if(!setting('showReminders')){ go('home'); return; }
     const list=(S.reminders||[]).slice().sort((a,b)=> (a.done===b.done?0:(a.done?1:-1)) || (a.date||'9999').localeCompare(b.date||'9999') || (a.time||'').localeCompare(b.time||''));
     const editing = editRemId ? S.reminders.find(r=>r.id===editRemId) : null;
     a.innerHTML=`<div class="page">${back}
@@ -445,6 +656,58 @@ function draw(){
               <button class="secondary small-btn" style="width:auto" onclick="delRem('${esc(r.id)}')">Löschen</button>
             </div>
           </div></div>`).join('')}</div>`:'<div class="notice">Noch keine Erinnerungen.</div>'}
+      </div>
+    </div>`;
+  }
+
+  if(V=='settings'){
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>Ansicht & Funktionen</h2>
+        <p class="small" style="margin:6px 0 14px">Du kannst Bereiche ein- oder ausblenden. Deine Daten bleiben dabei erhalten.</p>
+        <div class="stack">
+          <div class="card soft" style="padding:14px">
+            <div class="row-top"><div><div class="row-title">Kalender</div><div class="row-meta">Monatsübersicht mit Arbeit, Urlaub, Schließtagen, Notizen und Erinnerungen.</div></div><button class="secondary small-btn" style="width:auto" onclick="toggleSetting('showCalendar')">${setting('showCalendar')?'Ausblenden':'Einblenden'}</button></div>
+          </div>
+          <div class="card soft" style="padding:14px">
+            <div class="row-top"><div><div class="row-title">Notizen</div><div class="row-meta">Kleine Gedanken und Infos festhalten (optional mit Datum).</div></div><button class="secondary small-btn" style="width:auto" onclick="toggleSetting('showNotes')">${setting('showNotes')?'Ausblenden':'Einblenden'}</button></div>
+          </div>
+          <div class="card soft" style="padding:14px">
+            <div class="row-top"><div><div class="row-title">Erinnerungen</div><div class="row-meta">Merkhilfen mit Datum/Uhrzeit. Werden in der App angezeigt (kein Push im Hintergrund).</div></div><button class="secondary small-btn" style="width:auto" onclick="toggleSetting('showReminders')">${setting('showReminders')?'Ausblenden':'Einblenden'}</button></div>
+          </div>
+        </div>
+        <div class="notice" style="margin-top:14px">Hinweis: Auf iPhone/iPad können Web-Apps Erinnerungen nicht zuverlässig als Hintergrund-Wecker auslösen. Die App zeigt fällige Erinnerungen beim Öffnen an.</div>
+      </div>
+    </div>`;
+  }
+
+  if(V=='account'){
+    ensureThisDevice();
+    const dev = S.devices.find(d=>d.id===currentDeviceId()) || S.devices[0];
+    a.innerHTML=`<div class="page">${back}
+      <div class="card"><h2>Konto</h2>
+        <div class="notice"><div class="notice-title">Angemeldet als ${esc(AUTH.username||'')}</div><div class="small" style="margin-top:4px">Lokales Konto auf diesem Gerät. Keine Cloud, keine externen Dienste.</div></div>
+        <div class="form-actions"><button class="secondary" onclick="authLogout()">Abmelden</button></div>
+      </div>
+
+      <div class="card"><h3>Passwort ändern</h3>
+        <div class="field"><label>Aktuelles Passwort</label><input id=pw_cur type="password" autocomplete="current-password"></div>
+        <div class="field"><label>Neues Passwort</label><input id=pw_new type="password" autocomplete="new-password"></div>
+        <div class="field"><label>Neues Passwort wiederholen</label><input id=pw_new2 type="password" autocomplete="new-password"></div>
+        <div id=pwMsg></div>
+        <div class="form-actions"><button onclick="authChangePassword()">Passwort speichern</button></div>
+      </div>
+
+      <div class="card"><h3>Geräte (Vorbereitung)</h3>
+        <p class="small" style="margin:6px 0 14px">Dieses Gerät ist lokal registriert. Die eigentliche Kopplung/Synchronisierung wird im nächsten Schritt umgesetzt.</p>
+        ${dev?`<div class="card soft" style="padding:14px">
+          <div style="font-weight:700">${esc(dev.name||'Dieses Gerät')}</div>
+          <div class="small" style="margin-top:4px">${esc(dev.type||'Gerät')} · ${esc(dev.os||'Unbekannt')}</div>
+          <div class="small" style="margin-top:4px">Geräte-ID: <span style="word-break:break-all">${esc(dev.id||'')}</span></div>
+          <div class="small" style="margin-top:4px">Zuletzt gesehen: ${esc(de((dev.lastSeenAt||'').slice(0,10)))} ${(dev.lastSeenAt||'').slice(11,16)}</div>
+          <div class="small" style="margin-top:4px">Letzte Synchronisierung: noch keine (wird später eingerichtet)</div>
+          <div style="margin-top:10px"><span class="pill ok">Dieses Gerät</span></div>
+        </div>`:''}
+        <div class="notice" style="margin-top:14px">Nächster Schritt (noch nicht aktiv): Gerät hinzufügen per QR-Code/Kopplungscode und sichere lokale Synchronisierung.</div>
       </div>
     </div>`;
   }
@@ -591,10 +854,10 @@ async function delClosure(id){
 }
 
 // Calendar / notes / reminders
-function openCal(date){ calSel = date || calSel || isoToday(); calMonth = monthKey(calSel); go('cal'); }
+function openCal(date){ if(!setting('showCalendar')) return go('home'); calSel = date || calSel || isoToday(); calMonth = monthKey(calSel); go('cal'); }
 function prefillDay(date){ editDayId=null; go('day'); setTimeout(()=>{ const d=$('d'); if(d&&date){ d.value=date; ap(); } },0); }
-function prefillNote(date){ editNoteId=null; calSel=date||calSel; go('notes'); }
-function prefillRem(date){ editRemId=null; calSel=date||calSel; go('rem'); }
+function prefillNote(date){ if(!setting('showNotes')) return alert('Notizen sind aktuell ausgeblendet. Du kannst sie unter „Ansicht“ wieder einblenden.'); editNoteId=null; calSel=date||calSel; go('notes'); }
+function prefillRem(date){ if(!setting('showReminders')) return alert('Erinnerungen sind aktuell ausgeblendet. Du kannst sie unter „Ansicht“ wieder einblenden.'); editRemId=null; calSel=date||calSel; go('rem'); }
 async function saveNote(){
   const entry={date:$('nd').value||'', title:$('nt').value.trim(), text:$('nb').value.trim()};
   if(!entry.title && !entry.text) return alert('Bitte eine kleine Notiz eingeben.');
@@ -664,10 +927,20 @@ function initTheme(){
 (async()=>{
   try{
     initTheme();
-    const res=await load();
-    S=res.state;
-    if(res.migrated) await save();
-    draw();
+    await loadAuth();
+    loadSession();
+    if(isLoggedIn()){
+      const res=await load();
+      S=res.state;
+      if(res.migrated) await save();
+      ensureThisDevice();
+      if(AUTH && !AUTH.deviceId) AUTH.deviceId=S.deviceId;
+      await saveAuth();
+      await save();
+      draw();
+    } else {
+      drawAuth();
+    }
     if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
   }catch(e){
     console.error(e);

@@ -1,6 +1,6 @@
 // Kernlogik: alles in ganzen Minuten
 const MONTHS=['2026-02','2026-03','2026-04','2026-05','2026-06','2026-07','2026-08','2026-09','2026-10','2026-11','2026-12','2027-01'];
-const SCHEMA=3;
+const SCHEMA=4;
 
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
 const hm=t=>{const[a,b]=(t||'0:0').split(':').map(Number);return (a||0)*60+(b||0)};
@@ -47,7 +47,10 @@ function defaults(){
       notiz:''
     },
     notes:[],
-    reminders:[]
+    reminders:[],
+    settings:{showCalendar:true, showNotes:true, showReminders:true},
+    trash:{days:[],vacEntries:[],closures:[],notes:[],reminders:[]},
+    devices:[]
   };
 }
 
@@ -71,7 +74,6 @@ function migrate(old){
     s.schema=2;
     s.updatedAt=now;
     s.revision=(+s.revision||0)+1;
-
     s.days=(Array.isArray(s.days)?s.days:[]).map(d=>({
       id:d.id||uid(), date:d.date||'', start:d.start||'', end:d.end||'',
       pause:+d.pause||0, note:d.note||'', kind:d.kind||'work', updatedAt:d.updatedAt||now
@@ -83,40 +85,33 @@ function migrate(old){
     const v=s.vac&&typeof s.vac==='object'?s.vac:{};
     const legacyBase = v.baseLegacyTotal!=null ? +v.baseLegacyTotal||0 : (+v.base||0);
     s.vac={
-      jahr: v.jahr==null?24:+v.jahr,
-      zusatz: v.zusatz==null?6:+v.zusatz,
+      jahr: v.jahr==null?24:+v.jahr, zusatz: v.zusatz==null?6:+v.zusatz,
       baseJahr: (v.baseJahr===undefined?null:(v.baseJahr==null||v.baseJahr===''?null:+v.baseJahr)),
       baseZusatz: (v.baseZusatz===undefined?null:(v.baseZusatz==null||v.baseZusatz===''?null:+v.baseZusatz)),
       baseLegacyTotal: legacyBase,
       entries:(Array.isArray(v.entries)?v.entries:[]).map(e=>({id:e.id||uid(),date:e.date||'',type:e.type==='zusatz'?'zusatz':'jahr',note:e.note||'',updatedAt:e.updatedAt||now}))
     };
-    s.exit = (s.exit&&typeof s.exit==='object') ? s.exit : {
-      date:'2027-01-15', anspruch2026:(+s.vac.jahr||0)+(+s.vac.zusatz||0), genommen2026:null, uebertrag2026nach2027:null, anspruch2027:null, genommen2027:null, annahmeMonate2027:1, notiz:''
-    };
-    s.hist=s.hist&&typeof s.hist==='object'?s.hist:{};
-    s.soll=s.soll&&typeof s.soll==='object'?s.soll:{};
-    s.incomplete=s.incomplete&&typeof s.incomplete==='object'?s.incomplete:{};
+    s.exit = (s.exit&&typeof s.exit==='object') ? s.exit : {date:'2027-01-15', anspruch2026:(+s.vac.jahr||0)+(+s.vac.zusatz||0), genommen2026:null, uebertrag2026nach2027:null, anspruch2027:null, genommen2027:null, annahmeMonate2027:1, notiz:''};
+    s.hist=s.hist&&typeof s.hist==='object'?s.hist:{}; s.soll=s.soll&&typeof s.soll==='object'?s.soll:{}; s.incomplete=s.incomplete&&typeof s.incomplete==='object'?s.incomplete:{};
   }
-
   if((+s.schema||1) < 3){
-    s.notes=Array.isArray(s.notes)?s.notes:[];
-    s.reminders=Array.isArray(s.reminders)?s.reminders:[];
-    s.schema=3;
-    s.updatedAt=s.updatedAt||now;
+    s.notes=Array.isArray(s.notes)?s.notes:[]; s.reminders=Array.isArray(s.reminders)?s.reminders:[]; s.schema=3; s.updatedAt=s.updatedAt||now;
   }
-
-  return normalize3(s);
+  if((+s.schema||1) < 4){
+    s.settings = (s.settings&&typeof s.settings==='object') ? s.settings : {showCalendar:true,showNotes:true,showReminders:true};
+    s.trash = (s.trash&&typeof s.trash==='object') ? s.trash : {days:[],vacEntries:[],closures:[],notes:[],reminders:[]};
+    s.devices = Array.isArray(s.devices) ? s.devices : [];
+    s.schema=4; s.updatedAt=s.updatedAt||now;
+  }
+  return normalize4(s);
 }
 
-function normalize2(s){
-  // legacy normalizer (kept for migration path)
-  return normalize3(s);
-}
-
-function normalize3(s){
+function normalize2(s){ return normalize4(s); }
+function normalize3(s){ return normalize4(s); }
+function normalize4(s){
   if(!s || typeof s!=='object') return defaults();
   ensureMeta(s);
-  s.schema=3;
+  s.schema=4;
   s.days=(Array.isArray(s.days)?s.days:[]).map(d=>({
     id:d.id||uid(),
     date:d.date||'',
@@ -171,6 +166,19 @@ function normalize3(s){
   s.reminders=(Array.isArray(s.reminders)?s.reminders:[]).map(r=>({
     id:r.id||uid(), date:r.date||'', time:r.time||'', title:r.title||'', note:r.note||'', done:!!r.done, createdAt:r.createdAt||s.updatedAt, updatedAt:r.updatedAt||s.updatedAt
   }));
+  const ds={showCalendar:true,showNotes:true,showReminders:true};
+  s.settings = Object.assign(ds, (s.settings&&typeof s.settings==='object')?{
+    showCalendar: s.settings.showCalendar!==false,
+    showNotes: s.settings.showNotes!==false,
+    showReminders: s.settings.showReminders!==false
+  }:{});
+  s.trash = (s.trash&&typeof s.trash==='object') ? s.trash : {};
+  s.trash.days = Array.isArray(s.trash.days)?s.trash.days:[];
+  s.trash.vacEntries = Array.isArray(s.trash.vacEntries)?s.trash.vacEntries:[];
+  s.trash.closures = Array.isArray(s.trash.closures)?s.trash.closures:[];
+  s.trash.notes = Array.isArray(s.trash.notes)?s.trash.notes:[];
+  s.trash.reminders = Array.isArray(s.trash.reminders)?s.trash.reminders:[];
+  s.devices = Array.isArray(s.devices)?s.devices:[];
   return s;
 }
 
@@ -312,8 +320,44 @@ function monthDots(state, month){
   return map;
 }
 
+async function sha256Hex(text){
+  const bytes=new TextEncoder().encode(text);
+  const hash=await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function b64(bytes){ return btoa(String.fromCharCode(...new Uint8Array(bytes))); }
+function unb64(s){ return Uint8Array.from(atob(s), c=>c.charCodeAt(0)); }
+async function hashPassword(password, saltB64, iterations=150000){
+  const salt = saltB64 ? unb64(saltB64) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), {name:'PBKDF2'}, false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({name:'PBKDF2', salt, iterations, hash:'SHA-256'}, key, 256);
+  return {algo:'PBKDF2-SHA256', iterations, salt:b64(salt), hash:b64(bits)};
+}
+async function verifyPassword(password, record){
+  if(!record||!record.salt||!record.hash) return false;
+  try{
+    const out = await hashPassword(String(password??''), record.salt, record.iterations||150000);
+    return out.hash === record.hash;
+  }catch(e){
+    return false;
+  }
+}
+function makeDevice(name){
+  const ua=(typeof navigator!=='undefined'&&navigator.userAgent)||'';
+  let type='Unbekannt', os='Unbekannt';
+  if(/iPad|Tablet/.test(ua)) { type='Tablet'; os='iPadOS'; }
+  else if(/iPhone/.test(ua)) { type='Smartphone'; os='iOS'; }
+  else if(/Android/.test(ua)) { type=/Mobile/.test(ua)?'Smartphone':'Tablet'; os='Android'; }
+  else if(/Linux/.test(ua)) { type='Laptop/PC'; os='Linux'; }
+  else if(/Mac OS X/.test(ua)) { type='Laptop/PC'; os='macOS'; }
+  else if(/Windows/.test(ua)) { type='Laptop/PC'; os='Windows'; }
+  if(/Fedora/i.test(ua)) os='Fedora Linux';
+  return {id:uid(), name:name||('Gerät'), type, os, createdAt:new Date().toISOString(), lastSeenAt:new Date().toISOString(), lastSyncAt:null, trusted:true, status:'Dieses Gerät'};
+}
+
 if(typeof module!='undefined')module.exports={
-  MONTHS,SCHEMA,uid,hm,dur,autoPause,fmt,fmtSigned,mOf,yOf,H,numOrNull,defaults,migrate,normalize2,normalize3,
+  MONTHS,SCHEMA,uid,hm,dur,autoPause,fmt,fmtSigned,mOf,yOf,H,numOrNull,defaults,migrate,normalize2,normalize3,normalize4,
   ist,rows,vacStats,vacLeft,closureRemaining,closureTotals,jan2027Suggestion,exitCalc,
-  validateDayEntry,validateVacEntry,validateClosure,toCSV,eventsForDate,monthDots
+  validateDayEntry,validateVacEntry,validateClosure,toCSV,eventsForDate,monthDots,
+  sha256Hex,hashPassword,verifyPassword,makeDevice
 };
